@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """bfe2bsdx_tama.py - registry that converts BALDR FORCE EXE bullets (Tama.dat) and effects (calc_effect types ->
 Effect.spr anims) into skills appended to BALDR SKY DiveX shared waz files, on demand (closure of what the mech moves
-really use). Used by mods/phase3b_tooru/build_phase3b.py through bfe2bsdx_waz.Converter(fx=Fx(...)).
+really use). Used by mods/mechs/<機体>/build.py through bfe2bsdx_waz.Converter(fx=Fx(...)).
 
   bullets  -> appended to shared waz BULLET_FILE (Tama04 for TOORU), converted with Converter(mode='bullet'),
               template = vanilla Tama01[4]「ハンドガン：甲」 (hit objects, CPU escape, slow-motion boilerplate only)
@@ -13,7 +13,7 @@ really use). Used by mods/phase3b_tooru/build_phase3b.py through bfe2bsdx_waz.Co
 All sprite refs of converted skills point at the effect spm registered at SpriteGroup <spm_seq> (tooru_eft.spm).
 """
 import copy, collections
-from bfe2bsdx_waz import Converter, walk, effect_target
+from bfe2bsdx_waz import Converter, walk, effect_target, set_effect_target
 import bfe2bsdx_effmap
 import bfe2bsdx_line
 
@@ -75,6 +75,11 @@ class Fx:
         bit = shared[3]['skillList'][3]
         assert 'レーザービット' in bit['skillNameJapanese']
         self.bullet_laser_proj = [o for o in walk(bit) if 'ceventEffectUnitList' in o and (effect_target(o) or (0,))[0] == laser_file][0]
+        # 2026-11-25 (STDLINE, 作者「ワイヤーを技のひな型に頼らずに」): a mech technique whose template has no line of its own
+        # (the template move never spawns into Laser.waz) uses 甲 クォウトワイヤーLv3's line spawn as the standard line part.
+        qw = [s_ for s_ in kou_waz['skillList'] if s_ and s_.get('skillNameJapanese') == 'クォウトワイヤーLv3']
+        assert len(qw) == 1
+        self.mech_laser_proj = [o for o in walk(qw[0]) if 'ceventEffectUnitList' in o and (effect_target(o) or (0,))[0] == laser_file][0]
         # sprite faces the target = 甲's laser bit slot 8 「オブジェクト位置指定」 (T0 F31-, T1); BFE チップ向き type 1 ﾛｯｸｵﾝした敵方向
         self.sprite_target = [o for o in u(bit, 1, 8) if o['bsdxInfoCollectionList'][0]['typeList'] == [1]][0]
         # body collision off/on = vanilla 甲 Ｉ・Ａ・ＩLv3 slot 51 接触 (T0 frame 0: 水平：メカ(敵) 0 / T1: back to 1)
@@ -154,11 +159,54 @@ class Fx:
         if ti < 0 or ti >= len(self.tama) or ti in seen:
             return False
         seen.add(ti)
+        if self.line_firing_bullet(ti):
+            return False
         for ph in self.tama[ti]['phases']:
             f = ph['fire']
             if f['tama'] >= 0 and f['fire_type'] != 0:      # root level only (a bit that shoots lasers stays a BFE bit)
                 return True
         return False
+
+    def _moves(self, ti):
+        return any(ph['speed']['init'][0] not in (0, -32768) or ph['speed']['init'][1] not in (0, -32768)
+                   for ph in self.tama[ti]['phases'])
+
+    def _fires_line(self, ti):
+        return any(ph['fire']['tama'] >= 0 and ph['fire']['fire_type'] != 0 for ph in self.tama[ti]['phases'])
+
+    def line_firing_bullet(self, ti):
+        """WIREMINE (2026-11-25, 作者「ワイヤーを原作に近づける」): a MOVING bullet whose fire_type 1/2 shot is itself a
+        line root (that root fires the segments): ゲンハ ﾜｲﾔｰﾏｲﾝ Tama 250 -> ｸｫｳﾄﾜｲﾔｰ Lv4：ﾗｲﾝ根元 56 -> ﾗｲﾝ 63
+        (also ｽｨﾝｸﾞﾏｲﾝ 247 -> 248, 月菜ﾗｽﾎﾞｽﾛﾝｸﾞﾚｰｻﾞｰ 399 -> 400). Such a Tama is a normal bullet (the mine flies, rests,
+        shoots its wire, explodes); it was taken for the root itself (the mech then drew the wire from its own hand and
+        the mine / explosion were lost). Stationary roots that fire a ﾗｲﾝ１本目 (ﾗｲﾝﾚｰｻﾞｰ 82 -> 84 -> 85) stay roots."""
+        if not (0 <= ti < len(self.tama)) or not self._moves(ti):
+            return False
+        return any(ph['fire']['tama'] >= 0 and ph['fire']['fire_type'] != 0 and 0 <= ph['fire']['tama'] < len(self.tama)
+                   and self._fires_line(ph['fire']['tama']) for ph in self.tama[ti]['phases'])
+
+    def bullet_line_proj(self, root):
+        """spawn sample for a converted BULLET that fires the line root <root>. BFE うねうね wires (fire_type 2, ｸｫｳﾄﾜｲﾔｰ Lv4)
+        -> the wire spawn of vanilla Tama05「ワイヤーマイン」 (グレゴリー神父の地雷: rests, then turn 2 F21 spawns
+        Laser「引き寄せ鞭2（ライン親）」 aimed at the target — the BSDX re-creation of this BFE weapon, 作者 11/25 の指摘);
+        if that is missing, 甲 laser bit's bullet spawn retargeted to 甲 クォウトワイヤーLv3's chain. Straight lasers -> the
+        laser bit's own spawn (unchanged)"""
+        segs = [ph['fire'] for ph in self.tama[root]['phases'] if ph['fire']['tama'] >= 0 and ph['fire']['fire_type'] != 0]
+        if not (segs and segs[0]['fire_type'] == 2):
+            return self.bullet_laser_proj
+        if getattr(self, '_bullet_wire_proj', None) is None:
+            t5 = self.SH.get(5) if isinstance(self.SH, dict) else None
+            cands = [o for s_ in ((t5 or {}).get('skillList') or []) if s_ and s_.get('skillNameJapanese') == 'ワイヤーマイン'
+                     for o in walk(s_) if 'ceventEffectUnitList' in o and (effect_target(o) or (None,))[0] == self.LF]
+            if cands:
+                self._bullet_wire_proj = cands[0]
+                self.rep.add('LINE', 'wire from a bullet: spawn sample = vanilla Tama05「ワイヤーマイン」 -> Laser[%d]' % effect_target(cands[0])[1])
+            else:
+                p = copy.deepcopy(self.bullet_laser_proj)
+                set_effect_target(p, effect_target(self.mech_laser_proj))
+                self._bullet_wire_proj = p
+                self.rep.add('LINE', 'wire from a bullet: spawn sample = 甲 laser bit spawn -> 甲 クォウトワイヤーLv3 chain')
+        return self._bullet_wire_proj
 
     def effect_anims(self, et):
         e = self.effmap.get(et)

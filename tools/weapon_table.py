@@ -1,25 +1,25 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""weapon_table.py - 機体の武装一覧（威力・補正・属性・早期廃熱・EX キャンセル）を、置いてある pac から Markdown で出す。読み取りのみ。
+"""weapon_table.py - 機体の武装一覧（技Lv・威力・補正・属性・早期廃熱・EX キャンセル）を、最後にビルドした pac（ビルド用の写しの <OUT_DIR>）から Markdown で出す。読み取りのみ。
 
   python tools/weapon_table.py                      # 透: 改善版と原作再現版（通常版のパック）を 1 つの表に → 画面
   python tools/weapon_table.py -o out.md            # ファイルに書く（フォルダを渡すと <機体>_weapon_table_<日付>.md）
   python tools/weapon_table.py --variant modified   # 片方だけ（modified / 3b / both。既定 both）
-  python tools/weapon_table.py --waz110             # waz110 版のパックから
-  python tools/weapon_table.py --mech <機体>        # 別の機体（mods/*/mech_config.py の MEKA_NAME かフォルダ名）。既定 Tooru
+  python tools/weapon_table.py --mech <機体>        # 別の機体（mods/mechs/*/mech_config.py の MEKA_NAME かフォルダ名）。既定 Tooru
   python tools/weapon_table.py --pac <path>         # 任意の pac 1 つ（--variant の代わり）
 
 入力は pac そのもの（ビルドの中間ファイルに頼らない）: pac を展開し、WazaGroup.grp・<MEKA_NAME>.mek・*.waz を NeXAS_DX の PortTool で
 JSON に戻して読む。pac に無い共通 waz（Effect・Tama01 など）はバニラの JSON。展開結果は pac の sha256 ごとに
 <PROJECT>/_ws/table_cache/ にキャッシュ（同じ pac なら 2 回目からは数秒）。Java 17 と PortTool のスナップショット（ビルドと同じ）が要る。
 
-機体の情報は mods/<機体>/mech_config.py から: MEKA_NAME（自分の waz・mek の名前）、MOD_DIR（パックの置き場）、MEK_BASIC['mekName']（表題）。
+機体の情報は mods/mechs/<機体>/mech_config.py から: MEKA_NAME（自分の waz・mek の名前）、OUT_DIR（ビルドの出力）、MEK_BASIC['mekName']（表題）。
 新しい機体は mech_config.py があれば --mech で指定できる（パックの置き場所が違えば --pac）。
 
 列（ユーザー指定 2026-11-09、11-16 に属性・早期廃熱・EX キャンセルを追加）:
+  技Lv       = mek 武装の 攻撃Ｌｖ（forceCrashAmount）。技を出したとき FC ゲージが (値 + 1) x 100 増える（調査記録 70。2026-12-09 作者が列を追加）
   威力       = 画面に出るダメージ = 内部の威力（slot 41 ヒットの slot 6 攻撃力）x1.5（補正・溜め・防御補正なし）
   最低補正   = 最低ダメージ（minDamage）÷ 威力
-  初段補正   = startComboCorrection、補正 = endCorrection（技終了時）、ヒット毎補正 = midComboCorrection（0 でないものがあれば列を出す）
+  初段補正   = startComboCorrection、補正 = endCorrection（技終了時）、技内補正 = internalCorrection（技のみ補正、2026-11-27 作者）、ヒット毎補正 = midComboCorrection（0 でないものがあれば列を出す）
   属性       = ヒットのフラグ int2: 2 = 感電、4 = 燃焼（時間 = int22 F）
   早期廃熱   = int2 の 8 / 16
   EX キャンセル = 自分の技の slot 47（ｷｬﾝｾﾙﾌﾗｸﾞ）の値 3 の区間。ターンごとに「T番号〈そのターンに入る条件〉F開始–終了（ターンの最後 F）」
@@ -41,7 +41,7 @@ CACHE = os.path.join(ROOT, '_ws', 'table_cache')
 
 # ------------------------------------------------------------------ 機体
 def find_mech(name):
-    cands = sorted(glob.glob(os.path.join(ROOT, 'mods', '*', 'mech_config.py')))
+    cands = sorted(glob.glob(os.path.join(ROOT, 'mods', 'mechs', '*', 'mech_config.py')))
     for p in cands:
         spec = importlib.util.spec_from_file_location('mech_config_%d' % abs(hash(p)), p)
         m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
@@ -111,7 +111,7 @@ class Data:
 
 
 # ------------------------------------------------------------------ ヒット
-def walk(o, acc, refs, slot=None):
+def walk(o, acc, refs, slot=None, key=()):
     if isinstance(o, dict):
         if 'unitDescription' in o:
             slot = o.get('unitQuantity')
@@ -124,28 +124,33 @@ def walk(o, acc, refs, slot=None):
             el = '感電 %dF' % o.get('int22', 0) if fl & 2 else '燃焼 %dF' % o.get('int22', 0) if fl & 4 else '-'
             acc.append(dict(slot=slot, tgt=o.get('attackTargetType'), hc=o.get('hitCount'), mn=o['minDamage'], pw=pw,
                             st=o.get('startComboCorrection', 0), md=o.get('midComboCorrection', 0),
-                            en=o.get('endCorrection', 0), el=el, eh='○' if fl & 0x18 else '-'))
+                            en=o.get('endCorrection', 0), ic=o.get('internalCorrection', 0) or 0, el=el, eh='○' if fl & 0x18 else '-', key=key))
             return
         if 'wazFileNo' in o and 'wazSequenceNo' in o and o.get('description') != 'ヒットエフェクト':
-            refs.append((o['wazFileNo'], o['wazSequenceNo']))
+            refs.append((o['wazFileNo'], o['wazSequenceNo'], key))
         for v in o.values():
-            walk(v, acc, refs, slot)
+            walk(v, acc, refs, slot, key)
     elif isinstance(o, list):
         for v in o:
-            walk(v, acc, refs, slot)
+            walk(v, acc, refs, slot, key)
 
 
-def trace(D, f, s, seen):
-    """技 (f, s) と、そこから辿れる弾・ライン・エフェクト（ヒットエフェクトは除く）のヒット。"""
+def trace(D, f, s, seen, base=()):
+    """技 (f, s) と、そこから辿れる弾・ライン・エフェクト（ヒットエフェクトは除く）のヒット。
+    各ヒットの key = (ターン, 開始 F) の並び（弾のヒットは、その弾を出したイベントの key の後ろに弾の中の key を続ける）。
+    表のセルはこの key の順（= 技の中で早く出る順の目安。作者 11/27）。"""
     sl = D.waz(f)
     if (f, s) in seen or sl is None or not 0 <= s < len(sl) or not sl[s]:
         return []
     seen.add((f, s))
     acc, refs = [], []
-    walk(sl[s], acc, refs)
+    for t, turn in enumerate(sl[s].get('phasesInfo') or []):
+        for u in turn.get('skillUnitCollection') or []:
+            for o in u.get('skillInfoObjectList') or []:
+                walk(o, acc, refs, u.get('unitQuantity'), base + ((t, o.get('startFrame', 0) or 0),))
     for r in refs:
         if r[0]:
-            acc += trace(D, r[0], r[1], seen)
+            acc += trace(D, r[0], r[1], seen, r[2])
     return acc
 
 
@@ -255,33 +260,33 @@ def rows_of(D):
     for k, v in sorted(D.mek['mekWeaponInfoMap'].items(), key=lambda kv: int(kv[0])):
         hs = [h for h in trace(D, D.self_file, v['wazSequence'], set()) if h['slot'] == 41 and h['tgt'] == 1 and h['pw'] > 0]
         u = []
-        for h in hs:
-            key = (int(h['pw'] * 1.5), h['mn'], h['st'], h['md'], h['en'], h['hc'], h['el'], h['eh'])
+        for h in sorted(hs, key=lambda h: h['key']):          # 早く出る順（ターン順・フレーム順、弾は出したところに）
+            key = (int(h['pw'] * 1.5), h['mn'], h['st'], h['md'], h['en'], h['hc'], h['el'], h['eh'], h['ic'])
             if key not in u:
                 u.append(key)
         sl = D.waz(D.self_file)
         ex = ex_windows(sl[v['wazSequence']], TURNS) if 0 <= v['wazSequence'] < len(sl) and sl[v['wazSequence']] else []
-        rows.append((k, v['weaponName'], v['weaponCategory'], sorted(u, key=lambda x: -x[0]), ex))
+        rows.append((k, v['weaponName'], v['weaponCategory'], u, ex, v.get('forceCrashAmount', 0)))
     return rows
 
 
 def table(rows):
-    show_md = any(x[3] for r in rows for x in r[3])
-    head = ['No', '武装', '威力', '最低補正', '初段補正', '補正'] + (['ヒット毎補正'] if show_md else []) + \
-           ['属性', '早期廃熱', 'EX キャンセル']
+    show_md = True      # 全部 0 でも出す（列が無いと記載ミスに見える。作者 12/10）
+    head = ['No', '武装', '威力', '最低補正', '初段補正', '補正', '技内補正'] + (['ヒット毎補正'] if show_md else []) + \
+           ['属性', '早期廃熱', '技Lv', 'EX キャンセル']
     R = []
-    for k, n, cat, u, ex in rows:
+    for k, n, cat, u, ex, lv in rows:
         name = n + ('（FC）' if cat == 1 else '')
         exc = '<br>'.join(ex) if ex else '-'
         if not u:
-            R.append([k, name] + ['-'] * (len(head) - 3) + [exc])
+            R.append([k, name] + ['-'] * (len(head) - 4) + [str(lv), exc])
             continue
         cells = [k, name, '<br>'.join('%d%s' % (x[0], ht(x[5])) for x in u),
                  '<br>'.join('%d%%' % round(x[1] * 100 / x[0]) for x in u),
-                 col(u, lambda x: '%d%%' % x[2]), col(u, lambda x: '%d%%' % x[4])]
+                 col(u, lambda x: '%d%%' % x[2]), col(u, lambda x: '%d%%' % x[4]), col(u, lambda x: '%d%%' % x[8])]
         if show_md:
             cells.append(col(u, lambda x: '%d%%' % x[3]))
-        cells += [col(u, lambda x: x[6]), col(u, lambda x: x[7]), exc]
+        cells += [col(u, lambda x: x[6]), col(u, lambda x: x[7]), str(lv), exc]
         R.append(cells)
     return head, R, show_md
 
@@ -290,14 +295,17 @@ def md_table(head, R):
     return ['| ' + ' | '.join(head) + ' |', '|' + '---|' * len(head)] + ['| ' + ' | '.join(r) + ' |' for r in R]
 
 
-LEGEND = [
-    '* **威力**: 画面に出るダメージ（内部の威力 ×1.5、補正・溜め・防御補正なし）。「多段」は 1 つの判定が何度も当たるヒット',
-    '* **最低補正**: 最低ダメージ ÷ 威力。**初段補正**: コンボの最初のヒットのときだけ足される補正。**補正**: 技が終わったときに足される補正',
-    '* **属性**: 感電 / 燃焼（数字は続く時間 F）。**早期廃熱**: ○ = 当てた相手がのけぞり・ダウン中でも自機の廃熱が始まる',
-    '* **EX キャンセル**: キャンセルボタンで EX キャンセルできるタイミング。「出してから 2〜9F」= 技を出して 2 フレーム目から 9 フレーム目まで'
-    '（60F = 1 秒）。「当たってから」「着地してから」はそのときから数える。「地上で出して〜」は地上で出したときだけの区間。'
-    '空振りのまま進んだときの数え方で、フレームは目安（±1F 程度ずれることがある）',
-    '* 対メカのヒットだけ（弾・ライン・エフェクトも含む）。値の違うヒットは 1 行ずつ。行の並びは威力の大きい順',
+LEGEND = [      # 冒頭の凡例（列の順、1 項目 1 行。読者は詳しいプレイヤー前提で短く。作者 12/09・12/10）
+    '* **威力**: 表示ダメージ（補正・溜め・防御補正なし）。（多段）は 1 つの判定が何度も当たるヒット',
+    '* **最低補正**: 最低ダメージ ÷ 威力',
+    '* **初段補正**: コンボの最初の技のときだけ、補正にさらに足される',
+    '* **補正**: 技の終わりに足される',
+    '* **技内補正**: 同じ技の中で 1 ヒットごとに足される（その技の弾どうしでも共有）',
+    '* **ヒット毎補正**: コンボ中の 1 ヒットごとに足される',
+    '* **属性**: 感電 / 燃焼（続く F）',
+    '* **早期廃熱**: ○ = 相手がのけぞり・ダウン中でも廃熱が始まる',
+    '* **技Lv**: 技を出した時点で（当たらなくても）FC ゲージが溜まる量。大きいほど多い',
+    '* **EX キャンセル**: 受け付ける区間（60F = 1 秒）。空振りのときの数え方で、ヒットストップやスローは考えていない',
 ]
 
 
@@ -305,8 +313,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--mech', default='Tooru')
     ap.add_argument('--variant', choices=['both', 'modified', '3b'], default='both')
-    ap.add_argument('--waz110', action='store_true')
-    ap.add_argument('--pac', help='任意の pac（--variant / --waz110 の代わり）')
+    ap.add_argument('--pac', help='任意の pac（--variant の代わり）')
     ap.add_argument('--turns', action='store_true', help='EX キャンセルをターン番号で出す（開発用）')
     ap.add_argument('--refresh', action='store_true', help='キャッシュを使わずに読み直す')
     ap.add_argument('-o', '--out', help='出力先（.md のファイルかフォルダ）。同じ名前の .csv も書く（Excel 用、UTF-8 BOM 付き）')
@@ -315,27 +322,29 @@ def main():
     TURNS = A.turns
     M = find_mech(A.mech)
     meka, title = M.MEKA_NAME, M.MEK_BASIC.get('mekName', M.MEKA_NAME)
-    base = os.path.join(ROOT, *M.MOD_DIR.split('/'), *(['variantB_waz110'] if A.waz110 else []))
+    base = os.path.join(BUILD, *M.OUT_DIR.split('/'))     # 移植版 = Update3.pac、改善版 = modified/Update3.pac（2026-11-27 から配置はしない）
     if A.pac:
         targets = [('指定の pac', A.pac)]
     else:
         targets = [(lb, os.path.join(base, *sub, 'Update3.pac')) for v, lb, sub in
                    (('modified', '改善版（modified）', ['modified']), ('3b', '原作再現版（3b）', []))
                    if A.variant in ('both', v)]
-    L = ['# %s 武装一覧（威力・補正・属性・早期廃熱・EX キャンセル）' % title, '',
+    L = ['# %s 武装一覧（威力・補正・属性・早期廃熱・技Lv・EX キャンセル）' % title, '',
          '作成 %s、`python tools/weapon_table.py%s`。' % (datetime.datetime.now().strftime('%Y-%m-%d %H:%M'),
-                                                       ' '.join([''] + sys.argv[1:])), ''] + LEGEND
+                                                       ' '.join([''] + sys.argv[1:])), '']
+    n_head = len(L); any_md = False
     CSV = []
     for lb, pac in targets:
         if not os.path.isfile(pac):
             sys.exit('pac が無い: %s' % pac)
         D = Data(pac, meka, A.refresh)
         head, R, show_md = table(rows_of(D))
+        any_md = any_md or show_md
         T = md_table(head, R)
-        CSV.append((lb + (' waz110' if A.waz110 else ''), D.sha[:8], head, R))
-        L += ['', '## %s%s' % (lb, ' waz110' if A.waz110 else ''), '',
-              'パック: `%s`（sha256 %s…）' % (os.path.relpath(pac, ROOT).replace('\\', '/'), D.sha[:8]) +
-              ('' if show_md else '。ヒットごとに足される補正は全ヒットで 0'), ''] + T
+        CSV.append((lb, D.sha[:8], head, R))
+        L += ['', '## %s' % lb, '',
+              'パック: `%s`（sha256 %s…）' % (os.path.relpath(pac, BUILD).replace('\\', '/'), D.sha[:8]), ''] + T
+    L[n_head:n_head] = [x for x in LEGEND if any_md or 'ヒット毎補正' not in x]
     text = '\n'.join(L) + '\n'
     if A.out:
         out = A.out

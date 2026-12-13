@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""透（TOORU）の機体設定 — build_phase3b.py が読む、機体ごとに差し替える値の置き場（docs/porting/09_porting_another_mech.md §6 案 1、2026-11-16）。
+"""透（TOORU）の機体設定 — build.py が読む、機体ごとに差し替える値の置き場（docs/porting/09_porting_another_mech.md §6 案 1、2026-11-16）。
 
 別の機体を移植するときは、このファイルを複製して値を差し替える（一覧は docs/porting/09_porting_another_mech.md §8）。
 ここにあるのは「機体ごとに違う値」だけ。BFE 共通の決まり（SKILL_BASE、共通 waz の番号、基本モーションの表）は tools/bfe2bsdx_common.py。
-BFE→DiveX の変換規則（tools/bfe2bsdx_*.py）と、ビルドの手順（build_phase3b.py）は機体に依存しない。
+BFE→DiveX の変換規則（tools/bfe2bsdx_*.py）と、ビルドの手順（build.py）は機体に依存しない。
 改善版の調整（tools/modified_tweaks.py ほか）はまだ tools/ 側にある（09 §6 案 4、未実施）。
 
-値は 2026-11-16 に build_phase3b.py の先頭などから 1 文字も変えずに移した（4 パックの sha256 不変で確認）。
+値は 2026-11-16 に build.py の先頭などから 1 文字も変えずに移した（4 パックの sha256 不変で確認）。
 """
 
 # ------------------------------------------------------------------ 入力（<P> からの相対パス）
@@ -20,8 +20,9 @@ BFE_SE = 'work/bfe_se'
 BFE_EFFECT = 'work/bfe_effect'                 # Effect.spr + *.grp (Bmp/Effect)
 
 # ------------------------------------------------------------------ 出力
-MOD_DIR = 'mods/phase3b_tooru'                 # パックの置き場（<P> から）
-WORK_DIR = 'work/tooru_port'                   # 中間結果と report.txt
+OUT_DIR = 'out/tooru'                          # ビルドの出力（<P> から。PC では _ws/proj の中。移植版 = files/・Update3.pac、改善版 = modified/）
+WORK_DIR = 'work/tooru'                        # 中間結果と report.txt
+STATUS = 'release'                             # release = リリースパックに入る / dev = 開発パックだけ（tools/build_packs.py）
 NOTES_PROVENANCE = 'notes/15_provenance_tooru_table.md'    # 自動生成（手で触らない）
 NOTES_BALANCE = 'notes/15b_balance_tooru_table.md'
 NOTES_TWEAKS = 'notes/15c_modified_tweaks.md'
@@ -33,9 +34,9 @@ SPM_NAME = 'tooru'
 SPR_SLOT = 136
 EFT_NAME, EFT_SLOT = 'tooru_eft', 135   # BFE Effect.spr subset (134 = Tsukuyomi effects, 133 = Tsukuyomi)
 WAZ_SLOT = 111                 # 110 is left for Tsukuyomi (phase 3A) -> placeholder entry (existFlag 0) here
-WAZ_SLOT_WAZ110 = 110          # --waz110: TOORU directly at WazaGroup 110 (no placeholder entry)
 SE_CAT = 37                    # 宇田川 UDAGAWA: BFE SE appended after its 97 items (category 11 is Tsukuyomi's)
 VICTIM_ROW, VICTIM_ID = 27, 97 # 晴嵐's select button (same as phase 1 / 3A)
+PILOT_ROW = 30                 # MekaPilot の晴嵐の行 -> 10（= MekaPilot.spm の anim。選択画面の大きな絵、art/select/tooru、調査記録 123）
 COIN = 150
 MARKER_OLD, MARKER_NEW = '【MODテスト】', '【MODテストTOORU】'   # phase 0 の名残（今は使っていない）
 LABEL = '透移植'               # 変換した弾・エフェクト・ラインの技名に付く印（'…（透移植弾303）'）。bfe2bsdx_tama.Fx(label=)
@@ -90,7 +91,7 @@ HITLOCK_KEEP = ('E・フィンガー', 'クォウトワイヤー', 'スウィン
 # モーニングスター = 甲 (user 2026-11-09): only the tip's first turn (flying out; 甲 モーニングスターLv3（先端） ph0 int2 0, ph1 32,
 # 爆風 32) locks; wire / later turns / BFE ph2 tip are exempt
 HITLOCK_KEEP_TURNS = {('モーニングスター：先端（透移植）', 0)}
-# G1 (build_phase3b.py): BU hitstop patch, (技名, ターン) の順に当てる。最後の要素は「ヒットの のけぞり 停止時間 -> 0」をするターン
+# G1 (build.py): BU hitstop patch, (技名, ターン) の順に当てる。最後の要素は「ヒットの のけぞり 停止時間 -> 0」をするターン
 HITSTOP_MOVE_F1 = (('ブーストアッパー', 2), ('メガ・ブーストアッパー', 3))
 NOKEZORI_ZERO = ('メガ・ブーストアッパー', 2)
 # SINK (bfe2bsdx_waz Converter(sink_skills=)): BFE で敵にめり込みながら当てる技（G 2026-11-11）
@@ -103,4 +104,4 @@ PROV_TITLE = '透（TOORU）'
 PROV_BASIC_KOU = '甲 / 村正 / ノイ'
 PROV_BASIC_EXTRA = [('M', 'mek 基本値 耐久 500・フラグ 15・常時装甲 0・性能 5/4/3/4・歩行 4: BFE と単位体系が違うため甲を基準に比率で決めた設計値（調査記録 07 §2.3）'),
                     ('T', 'コンボ感想反映率 200・FC ゲージ／ブースター: BFE に該当なし → 甲の値')]
-PROV_HEADER = ['ビルド: mods/phase3b_tooru/build_phase3b.py（統合パック phase3c_merged も同じ内容を使う）。']
+PROV_HEADER = ['ビルド: mods/mechs/tooru/build.py（統合パック phase3c_merged も同じ内容を使う）。']

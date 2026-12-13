@@ -1,12 +1,14 @@
 # 04 変換規則カタログ（原作再現版）
 
+> **2026-11-27 構成変更**: waz110 版は廃止、普段のビルドは開発パック（`out/dev`）だけ、パスは `mods/mechs/<機体>`・`work/<機体>`・`out/`。旧パスの読み替えは 02 §13。下の過去の例（sha・ログ）は当時のまま。
+
 BFE（BALDR FORCE EXE）の透（TOORU）の技を BALDR SKY DiveX（BSDX）の waz へ変換する規則のうち、**名前（大文字タグ）が付いているもの**を、一覧にしたもの。
 
 * 対象は原作再現版（3b / faithful、`variantB_waz110` を含む）。**改善版（modified）だけの調整**（`tools/modified_tweaks.py` の項目、別担当）は含めない。ただし「原作版から改善版へ移した規則」は §10 に書く。
-* タグ名の正は `notes/` と `work/tooru_port/制作記録`。コード中のタグは `tools/provenance.py` の `KIND_CAT`（Report の種別）と突き合わせた。Python の定数名（`DASH_SPEED` など）は規則タグではないので省いた。
+* タグ名の正は `notes/` と `work/制作記録`。コード中のタグは `tools/provenance.py` の `KIND_CAT`（Report の種別）と突き合わせた。Python の定数名（`DASH_SPEED` など）は規則タグではないので省いた。
 * **大原則**（HANDOFF §2、調査記録 15 §1）: 武装名で分岐して値を差し込まない。直すときは規則そのものを直し、同じ形の全武装に効かせる。根拠は (a) 原作 exe（BaldrForce.exe）の処理、(b) バニラ BSDX 機体の実例、の両方。
 * 分類記号（`KIND_CAT`、調査記録 15 §2）: R = exe かバニラで裏付けた変換 / E = 係数や意味が推定 / V = バニラの書式の流用 / T = 甲テンプレ値のまま / M = 手入力。**ワークアラウンドは E か、表中で「WA」と書いたもの**（§9）。
-* 実装場所は 2026-11-16 朝の git HEAD の grep による。行番号は目安（`L1234`）で、編集でずれる。`waz` = `tools/bfe2bsdx_waz.py`、`tama` = `tools/bfe2bsdx_tama.py`、`line` = `tools/bfe2bsdx_line.py`、`basic` = `tools/bfe2bsdx_basic.py`、`build` = `mods/phase3b_tooru/build_phase3b.py`。
+* 実装場所は 2026-11-16 朝の git HEAD の grep による。行番号は目安（`L1234`）で、編集でずれる。`waz` = `tools/bfe2bsdx_waz.py`、`tama` = `tools/bfe2bsdx_tama.py`、`line` = `tools/bfe2bsdx_line.py`、`basic` = `tools/bfe2bsdx_basic.py`、`build` = `mods/mechs/tooru/build.py`。
 * アドレスの書き方: BFE = BaldrForce.exe（原作）、BSX = BaldrSky.exe（DiveX、`BaldrSky_slots_EXPERIMENTAL.exe` 系）。「slot N」は waz のイベント種別番号（`docs/formats/05_waz_field_dictionary.md`）。
 * 状態の凡例: **有効** / **有効（近似）** / **撤回** / **置換→X**（別の規則に差し替え）/ **残置**（コード・タグは残るが適用なし）/ **改善版へ**。
 
@@ -19,7 +21,7 @@ BFE（BALDR FORCE EXE）の透（TOORU）の技を BALDR SKY DiveX（BSDX）の 
 |---|---|---|---|
 | フレーム | BFE 1 tick = DiveX 2F（30fps → 60fps）。アニメ長 = (WAIT+1) tick | exe（毎 tick 減算するカウンタ） | 調査記録 15 §3、調査記録 16 §M-0 |
 | 速度（機体・弾） | BFE は px/tick、DiveX は px/F → **v/2**。弾は slot 25 ベクトル補正率 50% ＋ slot 18 に BFE の生値で、どの速度でも**ちょうど v/2 px/F**（BSPEED） | BSX 0x60c129、0x5f5258 / 0x5f53ca、0x60c469 | 調査記録 16 §M-3、調査記録 18 §S1 |
-| 縦移動（BFE） | 実効重力 **g_eff = (x増分 − 128) >> 1**（常駐ブロック −128 と平均）。毎 tick `v += g_eff`、高さ `+= sign(v)·(v>>8)²`（±48 で頭打ち、フラグ 0x10 なら無制限）。接地判定は `v += g` より先。`bfe_vert_sim` の `BFE_BASE_G = -128` | BFE 0x420be0 / 0x448c70（平均、0x448e31）/ 0x4402e0 | 調査記録 17 §M1、work/tooru_port/SIGN_DECISION_20261029.md |
+| 縦移動（BFE） | 実効重力 **g_eff = (x増分 − 128) >> 1**（常駐ブロック −128 と平均）。毎 tick `v += g_eff`、高さ `+= sign(v)·(v>>8)²`（±48 で頭打ち、フラグ 0x10 なら無制限）。接地判定は `v += g` より先。`bfe_vert_sim` の `BFE_BASE_G = -128` | BFE 0x420be0 / 0x448c70（平均、0x448e31）/ 0x4402e0 | 調査記録 17 §M1、work/tooru/SIGN_DECISION_20261029.md |
 | 縦移動（DiveX） | slot 19 = 上向き初速（px/F）、slot 21 重力は **毎 F `重力/200` px/F² を引く**（×slot 27 補正率 %）。旧: /100（調査記録 16）→ 現: /200（調査記録 18 §M2、調査記録 19 §M） | BSX 0x5f4be0（`×1024 × 0x51eb851f >> 38`）、順序 0x60d3b0（slot 19 → 位置加算 0x5f5604 → 重力） | 調査記録 18 §M2、調査記録 19 §M |
 | 角度の符号 | **DiveX 角 = −BFE 角**（弾の発射 sub 14、移動方向 slot 16）。BFE の + は画面で時計回り、DiveX の + は反時計回り | exe + 動画（原作 10 / 移植 6） | 調査記録 18 §S4 |
 | 回転 slot 9 | −9997 = 角度が減る向きに回る / −9998 = 増える向き / −9999 = オブジェクトごとに乱数で向きを決める。slot 10 = \|速度\|（0.1°/F）。**負の値は 360°/F（即時）** | BSX 0x60bc0d–0x60bc7d、0x606b00 | 調査記録 18 §S4 |
@@ -68,7 +70,7 @@ BFE（BALDR FORCE EXE）の透（TOORU）の技を BALDR SKY DiveX（BSDX）の 
 | POSTAPEX (R) | 技を終える出口フレームごとに、slot 21 の重力 G ∈ [50, 5000] を BFE の自由落下の頂点に一致するよう決め、slot 19 を毎フレーム化。着地時間は合わせない。自然終了は重力を 50 に切り上げるだけで vz は保持 | BSX 0x6299d0、0x60d3b0 | waz `_post_apex` L1999–2087、`dx_rise` L1988 | 有効 | 調査記録 19 §M |
 | HITDELAY (R) | ヒットストップ付き命中（go_hit_mech）で入る機体ターンの攻撃判定を F0 → F1 開始に（甲 BU 2 段目と同じ） | BSX（遷移先 F0 はヒットストップ中に実行される） | waz `convert` L1319–1320 | 有効 | 調査記録 17 §M3 |
 | HITSTOPMOVE (G) | ブーストアッパー T2、メガ・ブーストアッパー T3 の slot 18/19/21 の F0 オブジェクトも F1 へ（HITDELAY は判定窓しか動かさなかった）。MBU は T2 の のけぞり停止時間 5 → 0。**技名で分岐する唯一の例外**（ユーザーの手修正に合わせた） | ユーザー手修正 11/10、MBU 4 HIT を確認 | build `_hitstop_move_f1` L455–473 | 有効（両版） | COORD 11/10、STATUS 11/10 |
-| TOUCHCARRY (R) | 接触 メカ敵 1・bit0（ﾋｯﾄ中も高さ可変）なし・ヒットで入るフェーズ（BU T2）は、透の高さ = min(自分の軌道の累計, 敵の吹き飛び軌道の最高点)。BU 上昇 +168 → +109px | BFE 0x444560（接触中は移動を止める、+0x301 & 0xa、0x4422e0 / 0x441245） | waz `convert` L1142–1163 | 有効 | 調査記録 30 §1-1 |
+| ~~TOUCHCARRY~~ (R、**12/10 撤回** 調査記録 128) | 接触 メカ敵 1・bit0（ﾋｯﾄ中も高さ可変）なし・ヒットで入るフェーズ（BU T2）は、透の高さ = min(自分の軌道の累計, 敵の吹き飛び軌道の最高点)。BU 上昇 +168 → +109px | BFE 0x444560（接触中は移動を止める、+0x301 & 0xa、0x4422e0 / 0x441245） | waz `convert` L1142–1163 | 有効 | 調査記録 30 §1-1 |
 | SDKEEP (R) | BFE ph0 が速度「変更しない」で勢いを保つ技は、テンプレの slot 30 サーチダッシュ補正率を写さない（7 技: BU、インペリアルストライク／ファイナル、ジェノサイド・ショットガン、コンタクトボムγ、グラルパトン、集束波動砲） | BFE 0x4489d2 | waz `_boiler` L2167–2172 | **置換→DASHRATE**（11/18） | 調査記録 30 §1-3 |
 | DASHRATE (R) | 機体の技の全ターン F0 に slot 24（移動補正率）= その段の BFE「移」、slot 30（ｻｰﾁﾀﾞｯｼｭ補正率）= 原作の S ダッシュの勢い（毎 tick「風」px/tick 減速、風 0 で即停止）を透の SD 26 に合わせて 1.625 倍の距離になる率（1 周目の順、前の値 → 止まる F の値へ直線）。甲テンプレの slot 24/30 は写さない。BD も slot 30 を共用 | BFE 0x448c70 / 0x449050（移）、0x419cb0 / 0x419e40（S ダッシュ・風）、BSX 0x5f5445 / 0x62b990 | waz `_dash_rates`（`_boiler` の直後） | 有効（近似: ジャンプで段を飛ばす・戻る、AIR の空中版） | 調査記録 77、調査記録 78 |
 | SINK (G) | インペリアルストライク／ファイナルは全ターン F0 に甲 Ｉ・Ａ・Ｉ の接触オフ（slot 51）を置き、最後で戻す（敵にめり込める）。BFE の機体どうしの接触処理は完全には追えていない | BFE 0x4447a0 / 0x4451e0 / 0x4458c0 | 技名は `mech_config.SINK_SKILLS` → `Converter(sink_skills=)`、`convert` の `sink_` | 有効（技名の集合で指定） | 調査記録 44 |
@@ -255,6 +257,8 @@ BFE（BALDR FORCE EXE）の透（TOORU）の技を BALDR SKY DiveX（BSDX）の 
 | FCSTOP (E) | スペシャル技演出のターン全体に slot 68（画面停止）。原作もこの段は世界停止（FC 使用者以外 0 tick）。DiveX のスロー slot 69 は対応処理が無く入れていない | BFE 0x443fd0 / 0x420a00 / 0x443d66 | waz `_fc_at` L2223–2241 | 有効 | 調査記録 34（11/09） |
 | (基本技) kou_dash_fx / add_sd_extras | SD/BD の技 3–8 の村正/ノイのエフェクト 48/52 を除き、甲 48 ＋甲の開始 SE ＋ BFE SE 124 / 121 を持続に。SD 持続に slot 49 残像 2F/20F、SD 開始に BFE SE 124 | — | basic `kou_dash_fx` L320、`add_sd_extras` L286 | 有効（ユーザー OK 11/06） | COORD 11/06 |
 | (基本技) RETIME / SD_FIXED_END / SD_DROP_EFFECTS / BD_RECOVER_RATE | `RETIME = {3:(5,0), 6:(11,4), 7:(20,10)}`（SD 開始 6F→1F、BD 開始 5F、BD 持続 11F）、SD 持続 = 無条件終了 F19（固定 20F）、持続のバーニア煙（Effect.waz 139）を削除、BD 硬直 ground 20→15。ND 速度 8（SD 26、BD 18）は mek の `SPEEDS` | SD 状態 BSX 0x62baa0 / 0x62c110 / 0x62c430 / 0x62b8e0 | basic L22–50 | 有効（M = 手入力の値を含む） | 調査記録 21、調査記録 45、COORD 10/27–11/12 |
+| FLINCH38 (R) | 基本 anim 38（銃器ダメージ左）= BFE slot [0, 1]（12/12 まで [0, 3]）。怯み CMotionNokezori は浮かない被弾で 37/38 の pattern 1 を出し、slot 3 は逆さに回る絵だった。右（37）と同じ直立の怯み | BSX 0x62dfa0 | common `BASIC` | 有効（12/12） | 調査記録 140 |
+| THUMB_DIR / HUD_ICON (R) | 選択画面のサムネイル: パターン 0 = 立ち方向 0（正面）・白縁。バトル画面・敵選択のアイコン C_<spm 名>.spm（exe が "C_"+スプライト名で読む）を正面絵の縮小で作る | BSX 0x4ab25a | `tools/bfe2bsdx_icons.py`、各 build.py | 有効（12/12） | 調査記録 141 |
 | (補足) 甲テンプレのまま残した値 | slot 24 / 30（技中の歩き・SD 補正率）、26、31、33（SLIP 正規化済み）、47 の値 3、45/46/67/69/70、ヒット sub 27（画面振動）、ライン系 slot 42 の のけぞり | BFE に対応なし／未解読 | — | T として残置 | 調査記録 40 |
 
 ---
@@ -265,6 +269,7 @@ BFE（BALDR FORCE EXE）の透（TOORU）の技を BALDR SKY DiveX（BSDX）の 
 |---|---|---|
 | FREEFALL | 10/29 挿入 → 10/30 撤回（原作に無いターン） | `bfe_free_fall` のみ POSTAPEX が利用 |
 | HITSTOPCHAIN | 11/15 夕 追加 → 11/15 夜 撤回 | コード無し（KIND_CAT のみ） |
+| TOUCHCARRY | 11/04 追加 → 12/10 撤回（原作の動画で、命中時も透は敵の頂点より上に出る。空振りは 168 px。調査記録 128） | `TOUCHCARRY_ON = False`（コードは残す） |
 | FLATCHIP | 11/15 追加（FLATCHIP 2 まで）→ 撤回 | 残骸のみ（waz L759、tama L43） |
 | FIREDIR 以外の旧 LOB / RISE | BVERT に置換 | KIND_CAT のみ |
 | STICKHEIGHT / STICKFLOOR / STICKFOLLOW | STICKZ / STICKHOLD に置換 | コメントのみ |

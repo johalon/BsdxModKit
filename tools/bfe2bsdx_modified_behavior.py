@@ -1,11 +1,11 @@
-#!/usr/bin/env python3
+﻿#!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """bfe2bsdx_modified_behavior.py — 改善版（modified/）だけの技の挙動の調整（ユーザー 2026-11-10）。
 
 項目の一覧・切り替え・値は tools/modified_tweaks.py（kind '挙動'）。ここは on の項目だけを、改善版の Tooru.waz の写しに当てる。
 どの関数も、相手のデータが想定どおりか（技名・ターン・値）を assert で確かめてから変える（変換が変わって前提が崩れたら
 ビルドが止まる）。原作再現版（3b）のデータには触らない。
-apply(new, self_waz=, bullet_waz=, spm_file=, eft_file=, eft_slot=) -> (log 行のリスト, 変えた技の index の集合)。build_phase3b.py の I2 が呼ぶ。
+apply(new, self_waz=, bullet_waz=, spm_file=, eft_file=, eft_slot=) -> (log 行のリスト, 変えた技の index の集合)。mods/mechs/tooru/build.py の I2 が呼ぶ。
 機体のファイル名・スロットは apply() の引数で受け取る（透: Tooru.waz / Tama04.waz / tooru.spm / tooru_eft.spm / 135。docs/porting/09_porting_another_mech.md §6 案 2）。
 """
 import copy
@@ -699,11 +699,12 @@ def _bits(pg):
     return {b: h for b, h in zip(bs, pg['hitRects'])}
 
 
-def _to_column(h, pg, log_, low=0):
-    """hitRect h -> 床面の矩形はそのまま、高さを unk0 7（高さ範囲付き）で low から絵の上端（-pageRect.top）まで。"""
+def _to_column(h, pg, log_, low=0, cut=0):
+    """hitRect h -> 床面の矩形はそのまま、高さを unk0 7（高さ範囲付き）で low から絵の上端（-pageRect.top）- cut まで。"""
     r = h['hitRect']; old = (h['unk0'], r['left'], r['top'], r['right'], r['bottom'], h['unk1'], h['unk2'])
     assert h['unk0'] in (1, 2, 3) and h['unk1'] == h['unk2'] == 0 and r['right'] - r['left'] <= 32, 'IF_RECT: rect %s' % (old,)
     top = -pg['pageRect']['top']; assert 100 <= top <= 400 and 0 <= low < top - 10, 'IF_RECT: page top %d / low %d' % (top, low)
+    top -= cut; assert low < top, 'IF_RECT: top %d (cut %d) is not above low %d' % (top, cut, low)
     h['unk0'], h['unk1'], h['unk2'] = 7, low, top
     log_.append('区分 %d -> 区分 7 高さ %d..%d（床面 %d,%d-%d,%d はそのまま）' % (old[0], low, top, r['left'], r['top'], r['right'], r['bottom']))
 
@@ -746,7 +747,7 @@ def if_rect(w, log):
         assert atk and len({R(bm[b]['hitRect']) for b in atk}) == 1, 'IF_RECT: page %d attack rects %s' % (base + d, atk)
         l_ = []
         for b in atk:
-            _to_column(bm[b], pg, l_, MT.p('IF_RECT', 'sword_low'))
+            _to_column(bm[b], pg, l_, MT.p('IF_RECT', 'sword_low'), MT.p('IF_RECT', 'top_cut', 0))   # 12/10: 上端を剣先より下げる（作者）
         pages.append(base + d); done.append(l_[0])
     assert len(pages) == 5, 'IF_RECT: mech pages with rects %s' % pages
     t4 = _NEW[BULLET_WAZ]
@@ -778,7 +779,7 @@ def if_rect(w, log):
     log.append('IF_RECT インペリアルファイナル・ストライク: 本体の当たり（共用の anim %d、ページ %s）の攻撃判定の高さを剣の根元から先まで（例 %s）。'
                '落雷（eft anim %d、ページ %d-%d）の判定を雷の柱の高さに（例 %s）' % (
         ag, '・'.join(map(str, pages)), done[2] if len(done) > 2 else done[0], ba, epages[0], epages[-1], edone[4]))
-    # spm の touched: ('a', anim) / ('p', page)（build_phase3b I2 がそれ以外の一致を確かめる）
+    # spm の touched: ('a', anim) / ('p', page)（mods/mechs/tooru/build.py I2 がそれ以外の一致を確かめる）
     return [(SPM_FILE, ('p', p_)) for p_ in pages] + [(EFT_FILE, ('p', p_)) for p_ in epages]
 
 
@@ -2137,7 +2138,12 @@ def megamine_hold(w, log):
     done = []
     for t in MT.p('MEGAMINE_HOLD', 'turns'):
         turn = b['phasesInfo'][t]
-        assert not _objs(turn, 19) and not _objs(turn, 21), 'MEGAMINE_HOLD: turn %d already has slot 19 / 21' % t
+        # 11/26 夜 (BCRAWL for every BFE floor-drop phase): the explosion turn now carries the BFE fall to the floor
+        # (slot 19 / 21); the modified build keeps the blast where it went off (作者 11/22) -> replace them
+        n_old = len(_objs(turn, 19)) + len(_objs(turn, 21))
+        turn['skillUnitCollection'] = [u_ for u_ in turn['skillUnitCollection'] if u_['unitQuantity'] not in (19, 21)]
+        if n_old:
+            log.append('MEGAMINE_HOLD %s turn %d: 変換の床までの落下（slot 19 / 21 計 %d 個）を外した' % (name, t, n_old))
         assert _objs(turn, 41), 'MEGAMINE_HOLD: turn %d has no hit (not the explosion)' % t
         L = _end_jump(turn)['startFrame'] + 1
         _put_unit(turn, _mk_unit(t19, [dict(Z, startFrame=0, endFrame=L - 1)]))
@@ -2145,6 +2151,32 @@ def megamine_hold(w, log):
         done.append('turn %d（%dF）' % (t, L))
     log.append('MEGAMINE_HOLD %s: %s に 縦速度 0（毎フレーム）・重力 0 を追加（爆風が落ちない）' % (name, '・'.join(done)))
     return [(BULLET_WAZ, bi)]
+
+
+def floorh_keep(w, log):
+    """FLOORH_KEEP（作者 11/27、調査記録 117 §6d）: 変換の BFLOORH（原作の直値の床 16〜112 px まで落ちる段）を改善版では入れない。
+    弾の waz で slot 22 最低高度 > 0 を持つターン（弾の waz では BFLOORH だけが書く。BCRAWL / BDIVE は 0）の slot 19 / 21 / 22 を外し、
+    F0 に 縦速度 0・重力 0（BHOLD と同じ）を置く。ほかの項目より先に当てる（ORDER の先頭）。"""
+    tw = _NEW.get(BULLET_WAZ)
+    assert tw is not None, 'FLOORH_KEEP: %s not among the modified files' % BULLET_WAZ
+    t19, t21 = _unit_tpl([tw], 19), _unit_tpl([tw], 21)
+    Z = dict(int1=0, int2=0, int3=0, int4=0, int5=0, int6=0, startFrame=0, endFrame=0)
+    out, n = [], 0
+    for bi, b in enumerate(tw['skillList']):
+        if not b:
+            continue
+        ts = [t for t, turn in enumerate(b.get('phasesInfo') or []) if any((o.get('int5') or 0) > 0 for o in _objs(turn, 22))]
+        for t in ts:
+            turn = b['phasesInfo'][t]
+            turn['skillUnitCollection'] = [u for u in turn['skillUnitCollection'] if u['unitQuantity'] not in (19, 21, 22)]
+            _put_unit(turn, _mk_unit(t19, [dict(Z)]))
+            _put_unit(turn, _mk_unit(t21, [dict(Z)]))
+        if ts:
+            n += len(ts); out.append((BULLET_WAZ, bi))
+            log.append('FLOORH_KEEP %s: turn %s の直値の床への落下を外し、出た高さのまま（縦速度 0・重力 0）' % (
+                b.get('skillNameJapanese'), '・'.join(map(str, ts))))
+    assert n >= MT.p('FLOORH_KEEP', 'min_turns'), 'FLOORH_KEEP: only %d turns found (BFLOORH changed?)' % n
+    return out
 
 
 def spread_kou(w, log):
@@ -2188,7 +2220,7 @@ def spread_kou(w, log):
 
 def spread_self(w, log):
     """SPREAD_SELF（作者 11/23、調査記録 107）: 対空スプレッドボム（透の技、1 ターン）で自機が受ける慣性を甲と同じ形に。
-    drop のスロット（技の速度 18・方向 15・縦速度 19・重力 21・SD 補正率 30）を外し、移動補正率 slot 24 を move の直線（mode 1 = 前の値から）に置き換える。"""
+    drop のスロット（技の速度 18・方向 15・SD 補正率 30。11/24 までは縦速度 19・重力 21 も）を外し、移動補正率 slot 24 を move の直線（mode 1 = 前の値から）に置き換える。"""
     si, s = _skill(w, MT.p('SPREAD_SELF', 'skill'))
     ph = s['phasesInfo']
     assert len(ph) == 1, 'SPREAD_SELF: expected 1 turn (%d)' % len(ph)
@@ -2211,7 +2243,7 @@ def spread_self(w, log):
         assert 0 <= a <= b < L
         objs.append(dict(tpl, int1=1, int4=v, offset=0, startFrame=a, endFrame=b))
     u24['skillInfoObjectList'] = objs
-    log.append('SPREAD_SELF %s: %s を外す（甲と同じく前の勢い・重力・SD 慣性が残る）、移動補正率 F0 50 -> %s' % (
+    log.append('SPREAD_SELF %s: %s を外す（甲と同じく前の横の勢い・SD 慣性が残る。外さない slot 19・21 は高度の維持）、移動補正率 F0 50 -> %s' % (
         s['skillNameJapanese'], '・'.join(dropped), ' / '.join('F%d-%d -> %d' % m for m in MT.p('SPREAD_SELF', 'move'))))
     return si
 
@@ -2319,12 +2351,1200 @@ def gbit_airpush(w, log):
     return [(BULLET_WAZ, bi)]
 
 
-ORDER = [('ARMOR_CONT', armor_cont), ('IF_RECT', if_rect), ('T150_VOLLEYS', t150_volleys), ('GF_SIZE', gf_size), ('GF_PUSH', gf_push), ('DRILL_FACE', drill_face), ('TKO_TUNE', tko_tune), ('TKO_DOWNLIFT', tko_downlift), ('TKO_STAGE', tko_stage), ('GEKKA_LAUNCH', gekka_launch),
+def gbit_range(w, log):
+    """GBIT_RANGE（作者 12/11、調査記録 134）: ガトリングビットの弾の射程 x mul。前進（slot 18）はそのまま、
+    縦速度（slot 19）を時間方向に mul 倍に引き延ばし（vz'(f) = vz(f/mul)/mul、累積で整数丸め）、turn の長さも mul 倍に。
+    弾は着地で消えるので、同じ高さを落ちるまでの距離が mul 倍になる。"""
+    bi, b = _bit('GBIT_RANGE', MT.p('GBIT_RANGE', 'bullet'), MT.p('GBIT_RANGE', 'skill'))
+    mul, t = MT.p('GBIT_RANGE', 'mul'), MT.p('GBIT_RANGE', 'turn')
+    assert 1 < mul <= 3, mul
+    turn = b['phasesInfo'][t]
+    j = _end_jump(turn)
+    E = j['startFrame']
+    E2 = int(E * mul + 0.5)
+    assert _objs(turn, 21)[0].get('int2', 0) == 0, 'GBIT_RANGE: gravity is not 0'
+    # --- 縦速度
+    u19 = _units(turn, 19)
+    assert len(u19) == 1, 'GBIT_RANGE: slot 19 units %d' % len(u19)
+    old = u19[0]['skillInfoObjectList']
+    vz = _vz_profile(old, E + 1)
+    def at(x):
+        i = int(x)
+        if i >= E:
+            return vz[E]
+        return vz[i] + (vz[i + 1] - vz[i]) * (x - i)
+    tgt = [at(f / mul) / mul for f in range(E2 + 1)]
+    ev, ws = _vz_events(old[0], tgt)
+    u19[0]['skillInfoObjectList'] = ev
+    import itertools
+    d0 = list(itertools.accumulate(vz)); d1 = list(itertools.accumulate(ws))
+    cmp_ = ', '.join('F%d %d -> F%d %d' % (f, d0[f], int(f * mul + 0.5), d1[int(f * mul + 0.5)]) for f in (15, 23, 31, 39, 60) if f <= E)
+    # --- 寿命（turn の終わりまで続くもの）を延ばす。表示（slot 0）は 2F ごとの 3 コマの繰り返しを続ける
+    n_ext = 0
+    for u in turn['skillUnitCollection']:
+        if u['unitQuantity'] in (0, 19):
+            continue
+        for o in u['skillInfoObjectList']:
+            if o['endFrame'] == E:
+                o['endFrame'] = E2; n_ext += 1
+                if o['startFrame'] == E:
+                    o['startFrame'] = E2
+    assert j['startFrame'] == j['endFrame'] == E2
+    u0 = _units(turn, 0)
+    assert len(u0) == 1
+    a0 = u0[0]['skillInfoObjectList']
+    assert a0[-1]['endFrame'] == E and all(o['endFrame'] - o['startFrame'] == 1 for o in a0), 'GBIT_RANGE: animation is not the 2F loop'
+    cyc = [o['actionNumber'] for o in a0[:3]]
+    assert all(o['actionNumber'] == cyc[i % 3] for i, o in enumerate(a0)), 'GBIT_RANGE: animation cycle %s' % [o['actionNumber'] for o in a0]
+    k = len(a0)
+    while a0[-1]['endFrame'] < E2:
+        o = copy.deepcopy(a0[-3]); o['actionNumber'] = cyc[k % 3]
+        o['startFrame'] = 2 * k; o['endFrame'] = min(2 * k + 1, E2)
+        a0.append(o); k += 1
+    log.append('GBIT_RANGE %s turn %d: 長さ F%d -> F%d（%d 件延長、表示 %d コマ）、縦速度 %d 件 -> %d 件、落下量 %s' % (
+        b['skillNameJapanese'], t, E, E2, n_ext, len(a0), len(old), len(ev), cmp_))
+    return [(BULLET_WAZ, bi)]
+
+
+def ll_face(w, log):
+    """LL_FACE（作者 12/11、調査記録 136）: ラインレーザーの各ターン F0 に slot 10（向きの追尾）= rate（FACEALWAYS と同じ 300）。"""
+    si, s = _skill(w, MT.p('LL_FACE', 'skill'))
+    rate = MT.p('LL_FACE', 'rate')
+    tpl = None
+    for s_ in w['skillList']:
+        for t_ in (s_ or {}).get('phasesInfo', ()):
+            for u_ in _units(t_, 10):
+                if tpl is None and any(o.get('int5') == 300 for o in u_['skillInfoObjectList']):
+                    tpl = u_
+    assert tpl is not None, 'LL_FACE: no slot 10 template (300)'
+    done = []
+    for t in MT.p('LL_FACE', 'turns'):
+        turn = s['phasesInfo'][t]
+        os_ = _objs(turn, 10)
+        if os_:
+            # FACEALWAYS が置いた F0 の 1 件（構えの turn 0 は 300、照射の turn 1 は 0 = 止める）を rate に
+            assert len(os_) == 1 and os_[0]['startFrame'] == 0 and not os_[0].get('int2'), 'LL_FACE: turn %d slot 10 %s' % (
+                t, [(o['startFrame'], o['endFrame'], o.get('int2'), o.get('int5')) for o in os_])
+            done.append('turn %d F0 %s -> %d' % (t, os_[0].get('int5', 0), rate))
+            os_[0]['int5'] = rate
+        else:
+            _put_unit(turn, _mk_unit(tpl, [dict(startFrame=0, endFrame=0, int5=rate)]))
+            done.append('turn %d F0 なし -> %d' % (t, rate))
+    assert _objs(s['phasesInfo'][1], 48), 'LL_FACE: turn 1 does not fire the laser'
+    log.append('LL_FACE %s: slot 10 = %d（%.0f°/F で敵へ向く）を %s' % (MT.p('LL_FACE', 'skill'), rate, rate / 10.0, '・'.join(done)))
+    return si
+
+
+def hm_alttrack(w, log):
+    """HM_ALTTRACK（作者 12/11、調査記録 136）: ホーミングミサイルの弾の飛ぶ段に 高度の追尾（slot 20、最大増分 lo -> hi）を start F から終わりまで。
+    甲 ホーミングミサイル：甲Lv1 T0 の F26-131、30 -> 100 の写し（透の弾は F141 まで飛ぶので終わりを合わせる）。"""
+    bi, b = _bit('HM_ALTTRACK', MT.p('HM_ALTTRACK', 'bullet'), MT.p('HM_ALTTRACK', 'skill'))
+    tw = _NEW.get(BULLET_WAZ)
+    tpl = None
+    for s_ in tw['skillList']:
+        for t_ in (s_ or {}).get('phasesInfo', ()):
+            for u_ in _units(t_, 20):
+                os_ = u_['skillInfoObjectList']
+                if tpl is None and os_ and len(os_[0].get('ceventHeightUnitList') or []) == 1 and os_[0]['ceventHeightUnitList'][0]['unitSlotNum'] == 1:
+                    tpl = u_
+    assert tpl is not None, 'HM_ALTTRACK: no slot 20 template in %s' % BULLET_WAZ
+    t, st = MT.p('HM_ALTTRACK', 'turn'), MT.p('HM_ALTTRACK', 'start')
+    lo, hi = MT.p('HM_ALTTRACK', 'lo'), MT.p('HM_ALTTRACK', 'hi')
+    turn = b['phasesInfo'][t]
+    assert not _objs(turn, 20), 'HM_ALTTRACK: turn %d already has slot 20' % t
+    assert _objs(turn, 15), 'HM_ALTTRACK: turn %d has no direction' % t
+    E = _end_jump(turn)['startFrame']
+    assert 0 <= st < E
+    u = copy.deepcopy(tpl)
+    o = u['skillInfoObjectList'][0]
+    u['skillInfoObjectList'] = [o]; u['skillInfoUnknownList'] = []
+    o.update(offset=0, int1=0, startFrame=st, endFrame=E)
+    o['ceventHeightUnitList'][0]['data'].update(offset=0, int1=0, int2=lo, int3=0, int4=0, int5=hi, int6=0, startFrame=0, endFrame=E - st)
+    _put_unit(turn, u)
+    log.append('HM_ALTTRACK %s turn %d: 高度の追尾 slot 20 F%d-%d、最大増分 %d -> %d' % (MT.p('HM_ALTTRACK', 'bullet'), t, st, E, lo, hi))
+    return [(BULLET_WAZ, bi)]
+
+
+def photon_inarea(w, log):
+    """PHOTON_INAREA（作者 12/11、調査記録 136）: フォトンブラスターの弾の全ターンの接触（slot 51）の
+    マップOBJ・進禁メカ・進禁弾・画面端（dword 4/5/6/8）を value（3 = 甲 フォトンブラスター：甲Lv3 T1 と同じ、壁で滑る）に。"""
+    import struct
+    bi, b = _bit('PHOTON_INAREA', MT.p('PHOTON_INAREA', 'bullet'), MT.p('PHOTON_INAREA', 'skill'))
+    val = MT.p('PHOTON_INAREA', 'value')
+    msg = []
+    for t in MT.p('PHOTON_INAREA', 'turns'):
+        turn = b['phasesInfo'][t]
+        os_ = _objs(turn, 51)
+        assert len(os_) == 1 and os_[0]['startFrame'] == 0, 'PHOTON_INAREA: turn %d slot 51 x%d' % (t, len(os_))
+        v = list(struct.unpack('<14i', bytes(os_[0]['byteData1'])))
+        old = (v[4], v[5], v[6], v[8])
+        v[4] = v[5] = v[6] = v[8] = val
+        os_[0]['byteData1'] = list(struct.pack('<14i', *v))
+        msg.append('turn %d OBJ/進禁メカ/進禁弾/画面端 %s -> %s' % (t, old, (val,) * 4))
+    log.append('PHOTON_INAREA %s: %s' % (MT.p('PHOTON_INAREA', 'bullet'), '、'.join(msg)))
+    return [(BULLET_WAZ, bi)]
+
+
+def flame_rect(w, log):
+    """FLAME_RECT（作者 12/11、調査記録 137）: 火炎放射器の弾の絵（eft）の当たりの高さを x ratio（中心はそのまま）。
+    弾（obj+0x158c != 0）の当たりの高さは、攻撃ビット 0-3 の区分（unk0/unk1/unk2）ではなく、
+    ビット 4 の矩形の縦（z - bottom .. z - top、スプライトの拡大率つき）で決まる（exe 0x647b68-0x647c03。
+    区分の読み 0x646720 はメカ（+0x158c == 0）の攻撃ビット 0-9 だけ）。そこでビット 4 の top/bottom を縮める。床面（ビット 0）はそのまま。"""
+    eft = _NEW.get(EFT_FILE)
+    assert eft, 'FLAME_RECT: eft spm not given to apply()'
+    bi, b = _bit('FLAME_RECT', MT.p('FLAME_RECT', 'bullet'), MT.p('FLAME_RECT', 'skill'))
+    ratio, hbit = MT.p('FLAME_RECT', 'ratio'), MT.p('FLAME_RECT', 'hbit')
+    ans = {o['actionGroupNumber'] for t in b['phasesInfo'] for o in _objs(t, 0) if o['spmFileSequence'] == EFT_SLOT}
+    assert len(ans) == 1, 'FLAME_RECT: anims %s' % ans
+    an = ans.pop()
+    for f_, w_ in _NEW.items():
+        if f_.endswith('.waz'):
+            for j, x in enumerate(w_['skillList']):
+                for t in (x or {}).get('phasesInfo', []):
+                    for o in _objs(t, 0):
+                        assert (f_, j) == (BULLET_WAZ, bi) or not (o.get('spmFileSequence') == EFT_SLOT and o.get('actionGroupNumber') == an), \
+                            'FLAME_RECT: anim %d also used by %s %d' % (an, f_, j)
+    pgs = [p_['pageNo'][0] for p_ in eft['animData'][an]['patData']]
+    for i, a_ in enumerate(eft['animData']):
+        assert i == an or not set(p_['pageNo'][0] for p_ in a_['patData']) & set(pgs), 'FLAME_RECT: pages shared with eft anim %d' % i
+    done = []
+    for pn in pgs:
+        pg = eft['pageData'][pn]
+        h = _bits(pg)[hbit]
+        r = h['hitRect']
+        t0, b0 = r['top'], r['bottom']
+        c, hh = (t0 + b0) / 2.0, (b0 - t0) * ratio / 2.0
+        r['top'], r['bottom'] = int(round(c - hh)), int(round(c + hh))
+        assert r['top'] < r['bottom'], 'FLAME_RECT: page %d %s' % (pn, r)
+        done.append('p%d %d..%d -> %d..%d' % (pn, -b0, -t0, -r['bottom'], -r['top']))
+    log.append('FLAME_RECT %s（eft anim %d）: 当たりの高さ（ビット %d の縦）x %s %s' % (MT.p('FLAME_RECT', 'bullet'), an, hbit, ratio, '、'.join(done)))
+    return [(EFT_FILE, ('p', p_)) for p_ in pgs]
+
+
+def dd_notimer(w, log):
+    """DD_NOTIMER（作者 12/12、調査記録 138）: DD ミサイル・グラルパトン（12/12 午後）の弾の飛行の段（turn）が時間切れで爆発しないように。
+    最後の win F（落下の速さが一定になった区間）をくり返して turn を extra F 伸ばし、最後まで続く物（絵の拡大・向き・当たり・
+    分岐「着地 -> 爆発」「敵に当たった -> 爆発」）の終わりもそこまで伸ばす。時間切れの行き先（爆発）は伸ばした終わりへ移す（念のための上限）。
+    FALL_HIT の後に当てる（落下の当たりを伸ばす。当たりは 1 つのままなので 2 回は当たらない）。"""
+    out = []
+    for name in MT.p('DD_NOTIMER', 'bullets'):
+        out.append(_dd_notimer1(name, log))
+    return out
+
+
+def _dd_notimer1(name, log):
+    bi, b = _skill(_NEW[BULLET_WAZ], name)
+    t, win, extra = MT.p('DD_NOTIMER', 'turn'), MT.p('DD_NOTIMER', 'win'), MT.p('DD_NOTIMER', 'extra')
+    assert extra % win == 0 and extra > 0, (win, extra)
+    turn = b['phasesInfo'][t]
+    j = _end_jump(turn)
+    E = j['startFrame']
+    W0 = E - win + 1
+    E2 = E + extra
+    tgt = _jump_to(j)
+    conds = [o for o in _objs(turn, 71) if o is not j]
+    assert any(o['bsdxInfoCollectionList1'][0]['typeList'][:2] == [2, 7] for o in conds), 'DD_NOTIMER: no landing branch'
+    assert all(o['endFrame'] == E for o in conds), 'DD_NOTIMER: branches %s' % [(o['startFrame'], o['endFrame']) for o in conds]
+    n_ext = n_rep = 0
+    for u in turn['skillUnitCollection']:
+        objs = u['skillInfoObjectList']
+        add = []
+        for o in objs:
+            if o is j:
+                continue
+            if o['endFrame'] == E and o['startFrame'] < W0:
+                o['endFrame'] = E2; n_ext += 1
+            elif o['startFrame'] >= W0:
+                assert o['endFrame'] <= E, 'DD_NOTIMER: slot %d %d-%d' % (u['unitQuantity'], o['startFrame'], o['endFrame'])
+                for k in range(1, extra // win + 1):
+                    c = copy.deepcopy(o)
+                    c['startFrame'] += win * k; c['endFrame'] += win * k
+                    add.append(c); n_rep += 1
+            else:
+                assert o['endFrame'] < W0 or u['unitQuantity'] in (45,), 'DD_NOTIMER: slot %d %d-%d crosses the window' % (u['unitQuantity'], o['startFrame'], o['endFrame'])
+        if add:
+            objs.extend(add)
+            objs.sort(key=lambda o: o['startFrame'])
+    j['startFrame'] = j['endFrame'] = E2
+    vz = [o for o in _objs(turn, 19) if o['startFrame'] >= W0]
+    assert vz and all(o['int2'] < 0 for o in vz), 'DD_NOTIMER: not falling in the window %s' % vz
+    log.append('DD_NOTIMER %s turn %d: 終わり F%d -> F%d（F%d-%d を %d 回くり返し %d 個、%d 個の終わりを延長。時間切れの行き先 %s はそのまま上限として）' % (
+        b['skillNameJapanese'], t, E, E2, W0, E, extra // win, n_rep, n_ext, tgt))
+    return (BULLET_WAZ, bi)
+
+
+def epx_gauge(w, log):
+    """EPX_GAUGE（作者 11/24、調査記録 109）: mek の武装 weapon の 攻撃Ｌｖ（forceCrashAmount）を level に。
+    技を出した瞬間の FC ゲージ増加 = (攻撃Lv + 1) x 100（1 本 = 10000、調査記録 70）。mek は build の I2 が _NEW に入れて渡す。"""
+    mf = SELF_WAZ[:-len('.waz')] + '.mek'
+    m = _NEW.get(mf)
+    assert m is not None, 'EPX_GAUGE: %s not among the modified files' % mf
+    name, lv = MT.p('EPX_GAUGE', 'weapon'), MT.p('EPX_GAUGE', 'level')
+    hit = [x for x in m['mekWeaponInfoMap'].values() if x.get('weaponName') == name]
+    assert len(hit) == 1 and hit[0]['weaponCategory'] == 1, 'EPX_GAUGE: weapon %s found %d times (or not an FC)' % (name, len(hit))
+    assert isinstance(lv, int) and 0 <= lv < 100, lv
+    old = hit[0]['forceCrashAmount']
+    hit[0]['forceCrashAmount'] = lv
+    log.append('EPX_GAUGE %s %s: 攻撃Ｌｖ %d -> %d（技を出した瞬間の FC ゲージ +%d -> +%d、1 本 = 10000）' % (
+        mf, name, old, lv, (old + 1) * 100, (lv + 1) * 100))
+    return []      # 技は触らない（mek の確認は build の I2）
+
+
+def mod_desc(w, log):
+    """MOD_DESC（作者 11/24、調査記録 110）: mek の武装の解説文を表の new に（今の文が old と同じことを確かめる）。"""
+    mf = SELF_WAZ[:-len('.waz')] + '.mek'
+    m = _NEW.get(mf)
+    assert m is not None, 'MOD_DESC: %s not among the modified files' % mf
+    done = []
+    for name, d in MT.p('MOD_DESC', 'desc').items():
+        hit = [x for x in m['mekWeaponInfoMap'].values() if x.get('weaponName') == name]
+        assert len(hit) == 1, 'MOD_DESC: weapon %s found %d times' % (name, len(hit))
+        assert hit[0]['weaponDescription'] == d['old'], 'MOD_DESC: %s の今の解説文が表の old と違う: %s' % (name, hit[0]['weaponDescription'])
+        assert len(d['new']) <= 127, 'MOD_DESC: %s の解説文が長すぎる（%d 文字）' % (name, len(d['new']))
+        hit[0]['weaponDescription'] = d['new']
+        done.append('%s（%d -> %d 文字）' % (name, len(d['old']), len(d['new'])))
+    log.append('MOD_DESC %s 解説文: %s' % (mf, '、'.join(done)))
+    return []
+
+
+def gf_hold(w, log):
+    """GF_HOLD（作者 11/24、調査記録 109）: グラビティフィールドの溜め（turn 2、base F）を 最短 min F・最長 max F に。
+    F(min-1)〜F(max-2) に「攻撃キーが離されていたら（Term 2,4,3）-> blast_turn」、F(max-1) に無条件で blast_turn。
+    F(base-1) で終わっていたイベント（溜めの絵 hold_sprite・速度保持・残像）は F(max-1) まで延ばす。値 3 の slot 47 は EXCANCEL が置き直す。
+    場の弾は親のターンが変わったら爆風（弾 turn 0 の 親状態：ターン）なので、爆風の時刻は溜めの終わりに追従する。"""
+    P_ = lambda k: MT.p('GF_HOLD', k)
+    si, s = _skill(w, P_('skill'))
+    t, bt, base, lo, hi = P_('turn'), P_('blast_turn'), P_('base'), P_('min'), P_('max')
+    assert 1 <= lo < base < hi, 'GF_HOLD: min %d / base %d / max %d' % (lo, base, hi)
+    turn = s['phasesInfo'][t]
+    j = _end_jump(turn)
+    assert j['startFrame'] == base - 1 and j['bsdxInfoCollectionList2'][0]['typeList'] == [0, 1] \
+        and j['bsdxInfoCollectionList2'][0]['paramList'] == [bt], 'GF_HOLD: turn %d does not end at F%d -> turn %d' % (t, base - 1, bt)
+    assert len(_objs(turn, 71)) == 1, 'GF_HOLD: turn %d already has conditional changes' % t
+    assert any(e['unitSlotNum'] == 3 for o in _objs(turn, 48) for e in o['ceventEffectUnitList']), 'GF_HOLD: turn %d fires no field' % t
+    a, n = P_('hold_sprite')
+    spr = [o for o in _objs(turn, 0) if o['endFrame'] == base - 1]
+    assert len(spr) == 1 and (spr[0]['actionGroupNumber'], spr[0]['actionNumber']) == (a, n), 'GF_HOLD: last sprite %s' % spr
+    ext = []
+    for u in turn['skillUnitCollection']:
+        if u['unitQuantity'] in (47, 71):
+            continue
+        for o in u['skillInfoObjectList']:
+            assert o['endFrame'] <= base - 1, 'GF_HOLD: slot %d ends after the turn' % u['unitQuantity']
+            if o['endFrame'] == base - 1 and o['startFrame'] < base - 1:
+                o['endFrame'] = hi - 1
+                ext.append(u['unitQuantity'])
+            else:
+                assert o['endFrame'] < base - 1, 'GF_HOLD: 1F event at the last frame (slot %d)' % u['unitQuantity']
+    assert sorted(ext) == [0, 18, 49], 'GF_HOLD: extended slots %s' % sorted(ext)
+    cond = copy.deepcopy(j)
+    cond.update(offset=0, flag=1, startFrame=lo - 1, endFrame=hi - 2)
+    cond['bsdxInfoCollectionList1'] = [dict(int1=0, typeList=[2, 4, 3], paramList=[], intList3=[], intList4=[], int2=0)]
+    j['startFrame'] = j['endFrame'] = hi - 1
+    _units(turn, 71)[0]['skillInfoObjectList'] = [cond, j]
+    log.append('GF_HOLD %s turn %d: 溜め %dF -> 最短 %dF（F%d から 攻撃キーが離されていたら -> turn %d）・最長 %dF（F%d で turn %d）、'
+               'slot %s を F%d まで延長（溜めの絵 %d:%d、腕を広げる絵は turn %d = 爆風から）' % (
+                   s['skillNameJapanese'], t, base, lo, lo - 1, bt, hi, hi - 1, bt, '・'.join(map(str, sorted(ext))), hi - 1, a, n, bt))
+    return si
+
+
+def gf_blast(w, log):
+    """GF_BLAST（作者 11/24、調査記録 109）: グラビティフィールドの場の爆風（弾 turn bullet_turn）に対弾の当たりを足す
+    （溜め turn 0 の対弾の当たりの写し、威力 anti、のけぞり 4 欄 = 村正 磁装・負極の弾 repel_ref の対弾の当たりと同じ = 弾をはじく）。
+    技本体の skill_turn（爆風が出るターン）の F0 から inv F 無敵（slot 38、甲 シールドLv3 と同じ長さ）。"""
+    P_ = lambda k: MT.p('GF_BLAST', k)
+    tw = _NEW.get(BULLET_WAZ)
+    assert tw is not None, 'GF_BLAST: Tama04.waz not among the modified files'
+    si, s = _skill(w, P_('skill'))
+    bi, b = _skill(tw, P_('bullet'))
+    u = {nm for _, nm in _fire_users(None).get((4, bi), ())}
+    assert u == {P_('skill')}, 'GF_BLAST: %s fired by %s' % (P_('bullet'), u)
+    bt = b['phasesInfo'][P_('bullet_turn')]
+    assert _objs(bt, 41) and not _objs(bt, 42), 'GF_BLAST: blast turn hits (mech %d / bullet %d)' % (len(_objs(bt, 41)), len(_objs(bt, 42)))
+    L = _end_jump(bt)['startFrame'] + 1
+    u0 = _units(b['phasesInfo'][0], 42)
+    assert len(u0) == 1 and len(u0[0]['skillInfoObjectList']) == 1, 'GF_BLAST: charge 対弾 hits'
+    # はじき方の見本: 村正の弾の対弾の当たり
+    ri, r = _skill(tw, P_('repel_ref'))
+    rh = [h for t_ in r['phasesInfo'] for h in _objs(t_, 42)]
+    assert len(rh) == 1, 'GF_BLAST: %s 対弾 hits %d' % (P_('repel_ref'), len(rh))
+    rc = _cols(rh[0])
+    nu = copy.deepcopy(u0[0])
+    h = nu['skillInfoObjectList'][0]
+    h.update(offset=0, startFrame=0, endFrame=L - 1)
+    pw = [x for x in h['ceventHitUnitList'] if x['unitSlotNum'] == 6]
+    assert len(pw) == 1, 'GF_BLAST: power units'
+    pw[0]['data']['bsdxInfoCollectionList'][0]['paramList'] = [P_('anti')]
+    c = _cols(h)
+    assert set(c) == {17, 18, 19, 20} and set(rc) == {17, 18, 19, 20}, 'GF_BLAST: columns %s / %s' % (sorted(c), sorted(rc))
+    KEYS = ('int1', 'short1', 'int2', 'int3', 'int4', 'int5', 'int6', 'int7', 'int8', 'int9', 'int10', 'int11', 'int12', 'int13')
+    want, wdir = P_('repel'), P_('repel_dir')
+    for k in (17, 18, 19, 20):
+        got = {x: rc[k].get(x, 0) for x in KEYS if rc[k].get(x, 0)}
+        assert got == want[k], 'GF_BLAST: %s col %d %s != params %s' % (P_('repel_ref'), k, got, want[k])
+        for x in KEYS:
+            c[k][x] = rc[k].get(x, 0)
+        rd = rc[k]['ceventNokezoriUnitList'][0]['data']['bsdxInfoCollectionList'][0]
+        assert {x: rd[x] for x in wdir} == wdir, 'GF_BLAST: %s col %d direction %s' % (P_('repel_ref'), k, rd)
+        nk = c[k]['ceventNokezoriUnitList']
+        assert len(nk) == 1 and len(nk[0]['data']['bsdxInfoCollectionList']) == 1, 'GF_BLAST: col %d direction units' % k
+        d = nk[0]['data']['bsdxInfoCollectionList'][0]
+        for x in wdir:
+            d[x] = list(rd[x])
+    _put_unit(bt, nu)
+    # 無敵: 技本体の爆風のターン
+    st = s['phasesInfo'][P_('skill_turn')]
+    inv = P_('inv')
+    assert not _objs(st, 38), 'GF_BLAST: skill turn %d already has 無敵' % P_('skill_turn')
+    sl = _end_jump(st)['startFrame'] + 1
+    assert inv <= sl, 'GF_BLAST: 無敵 %dF > turn %dF' % (inv, sl)
+    _put_unit(st, _mk_unit(_unit_tpl([w], 38), [dict(int1=0, int2=0, int3=0, int4=0, startFrame=0, endFrame=inv - 1)]))
+    log.append('GF_BLAST %s turn %d（%dF）: 対弾の当たりを追加（威力 %d、%dF おき、のけぞり 4 欄 = %s の対弾 速度 %d 減速 %d 方向 自分→相手）。'
+               '%s turn %d F0-%d に無敵（%dF）' % (P_('bullet'), P_('bullet_turn'), L, P_('anti'), h['hitInterval'], P_('repel_ref'),
+                                                want[17]['int8'], want[17]['int9'], s['skillNameJapanese'], P_('skill_turn'), inv - 1, inv))
+    return [(BULLET_WAZ, bi), (SELF_WAZ, si)]
+
+
+def gf_armor(w, log):
+    """GF_ARMOR（作者 11/24、調査記録 109）: グラビティフィールドの turns の F0 に 装甲（slot 36）段階 level。"""
+    si, s = _skill(w, MT.p('GF_ARMOR', 'skill'))
+    lv = MT.p('GF_ARMOR', 'level')
+    tpl = _unit_tpl([w], 36)
+    for t in MT.p('GF_ARMOR', 'turns'):
+        turn = s['phasesInfo'][t]
+        assert not _objs(turn, 36), 'GF_ARMOR: turn %d already has 装甲' % t
+        _put_unit(turn, _mk_unit(tpl, [dict(int1=0, int2=0, int3=0, int4=lv, startFrame=0, endFrame=0)]))
+    log.append('GF_ARMOR %s: turn %s の F0 に装甲 段階 %d' % (s['skillNameJapanese'], '・'.join(map(str, MT.p('GF_ARMOR', 'turns'))), lv))
+    return si
+
+
+
+# ---------------------------------------------------------------- 2026-11-30 透の技の修整（作者、調査記録 122）
+def _bullet(key_id):
+    tw = _NEW.get(BULLET_WAZ)
+    assert tw is not None, '%s: %s not among the modified files' % (key_id, BULLET_WAZ)
+    return _skill(tw, MT.p(key_id, 'bullet'))
+
+
+def _jump_to(o):
+    j = o['bsdxInfoCollectionList2'][0]
+    return tuple(j['typeList']), tuple(j['paramList'])
+
+
+def sat_nopush(w, log):
+    """SAT_NOPUSH（バグ修正）: サテライトレーザーの落下ビームの のけぞり補正率（slot 26、技中に当たったときの押され率）を 0 に。
+    甲 サテライトレーザー Lv3・トランキライザー EX の落下ビームと同じ（slot 26 は値 0）。SAT_RIDE の地上の段（T0 の写し）にも掛かるよう、その後に当てる。"""
+    bi, b = _bullet('SAT_NOPUSH')
+    done = []
+    for t, turn in enumerate(b['phasesInfo']):
+        for o in _objs(turn, 26):
+            assert o['int1'] == 0 and o['startFrame'] == 0, 'SAT_NOPUSH: turn %d slot 26 %s' % (t, o)
+            done.append('T%d %s->0' % (t, o.get('int4')))
+            o['int4'] = 0
+            o['int2'] = 0
+    assert done and all(not x.endswith(' 0->0') for x in done), 'SAT_NOPUSH: slot 26 %s' % done
+    log.append('SAT_NOPUSH %s: のけぞり補正率（slot 26）%s（甲の落下ビームと同じ、他の弾に押されない）' % (b['skillNameJapanese'], '、'.join(done)))
+    return [(BULLET_WAZ, bi)]
+
+
+def sat_downpierce(w, log):
+    """SAT_DOWNPIERCE: 落下ビームが ダウン中の敵に当たったら、地上の段（SAT_RIDE の turn 3、20 ヒット）に入らず貫通ターン（turn 1）へ。
+    貫通ターンは「着地していたら -> 爆発（turn 2）」なので、地面で止まらずに着地で爆発する。立っている敵は今までどおり 20 ヒット -> 貫通。
+    条件は「最近ヒットしたOBJ（Term G1 8）→ オブジェクト状態 → ダウン中なら（Term 2,1,9）」。turn 0 では「地面に着地 -> turn 3」より前に、
+    turn 3（地上の段の途中で敵がダウンした場合）では先頭に置く。"""
+    bi, b = _bullet('SAT_DOWNPIERCE')
+    P_ = lambda k: MT.p('SAT_DOWNPIERCE', k)
+    T = b['phasesInfo']
+    g, to = P_('ground_turn'), P_('pierce_turn')
+    assert len(T) == 4 and g == 3, 'SAT_DOWNPIERCE: bullet has %d turns (SAT_RIDE air_hold の地上の段が要る)' % len(T)
+    # 貫通ターンは着地で爆発
+    assert any(o['bsdxInfoCollectionList1'][0]['typeList'] == [2, 7, 16] and _jump_to(o) == ((0, 1), (2,)) for o in _objs(T[to], 71)), \
+        'SAT_DOWNPIERCE: turn %d does not explode on landing' % to
+    out = []
+    for t in P_('turns'):
+        u = _units(T[t], 71)
+        assert len(u) == 1, 'SAT_DOWNPIERCE: turn %d slot 71 units %d' % (t, len(u))
+        ol = u[0]['skillInfoObjectList']
+        assert not any(o['bsdxInfoCollectionList1'][0]['typeList'] == [2, 1, 9] for o in ol), 'SAT_DOWNPIERCE: turn %d already has ダウン中なら' % t
+        if t == 0:
+            ig = [i for i, o in enumerate(ol) if o['bsdxInfoCollectionList1'][0]['typeList'] == [2, 7, 17] and _jump_to(o) == ((0, 1), (g,))]
+            assert len(ig) == 1, 'SAT_DOWNPIERCE: turn 0 「最近ヒットした OBJ が地面に着地 -> turn %d」 %d' % (g, len(ig))
+            at, base = ig[0], ol[ig[0]]
+        else:
+            ends = [o for o in ol if o['bsdxInfoCollectionList1'][0]['typeList'] == [0]]
+            assert len(ends) == 1, 'SAT_DOWNPIERCE: turn %d end jumps %d' % (t, len(ends))
+            at, base = 0, ends[0]
+        c = copy.deepcopy(base)
+        c.update(offset=0, flag=1, int1=0)
+        c['startFrame'] = 0 if t else base['startFrame']
+        c['endFrame'] = max(o['endFrame'] for o in ol)
+        c['bsdxInfoCollectionList1'] = [dict(int1=0, typeList=[2, 1, 9], paramList=[], intList3=[8, 0], intList4=[], int2=0)]
+        c['bsdxInfoCollectionList2'][0]['typeList'] = [0, 1]
+        c['bsdxInfoCollectionList2'][0]['paramList'] = [to]
+        _zero_offsets(c)
+        ol.insert(at, c)
+        out.append('turn %d F%d-%d' % (t, c['startFrame'], c['endFrame']))
+    log.append('SAT_DOWNPIERCE %s: 「最近ヒットした OBJ がダウン中なら -> turn %d（貫通、着地で爆発）」を %s に追加（地上の段 turn %d に入らない）' % (
+        b['skillNameJapanese'], to, '・'.join(out), g))
+    return [(BULLET_WAZ, bi)]
+
+
+def gf_noinertia(w, log):
+    """GF_NOINERTIA（バグ修正）: グラビティフィールドの場の爆風（弾 turn 1）が自機の速度で流れる。
+    溜め（turn 0）は位置（slot 11）で自機に毎フレーム置き直されるので動かないが、爆風のターンでは弾が持っている移動・SD・慣性のベクトル
+    （発射元から受け継いだもの、推定）がそのまま位置に足される。爆風の F0 に 移動（24）・サーチダッシュ（30）・慣性（31）の補正率 0 を置く。
+    技の速度（slot 18）は今も 0。溜めはそのまま（自機に付いてくる）。"""
+    bi, b = _bullet('GF_NOINERTIA')
+    t = MT.p('GF_NOINERTIA', 'turn')
+    bt = b['phasesInfo'][t]
+    assert not _objs(bt, 11), 'GF_NOINERTIA: blast turn follows its parent (slot 11)'
+    assert all(o.get('int5', 0) == 0 and o.get('int2', 0) == 0 for o in _objs(bt, 18)), 'GF_NOINERTIA: blast turn moves by slot 18'
+    added = []
+    for slot in MT.p('GF_NOINERTIA', 'slots'):
+        assert not _objs(bt, slot), 'GF_NOINERTIA: turn %d already has slot %d' % (t, slot)
+        _put_unit(bt, _mk_unit(_unit_tpl([_NEW[BULLET_WAZ], w], slot), [dict(int1=0, int2=0, int3=0, int4=0, startFrame=0, endFrame=0)]))
+        added.append(str(slot))
+    log.append('GF_NOINERTIA %s turn %d（爆風）: F0 に補正率 0 を置く（slot %s = 移動・サーチダッシュ・慣性。自機の速度で流れない）' % (
+        b['skillNameJapanese'], t, '・'.join(added)))
+    return [(BULLET_WAZ, bi)]
+
+
+def bk_airend(w, log):
+    """BK_AIREND（バグ修正）: ブーストキックのキック（turn 1・2）が着地しないまま時間切れになると、着地の段（land_turn、着地モーション）へ行き
+    空中で着地モーションが出る。時間切れのジャンプを技の終了（[0,2]）に変える = キックの勢いのまま技が終わる。着地したら今までどおり land_turn。"""
+    si, s = _skill(w, MT.p('BK_AIREND', 'skill'))
+    lt = MT.p('BK_AIREND', 'land_turn')
+    out = []
+    for t in MT.p('BK_AIREND', 'turns'):
+        turn = s['phasesInfo'][t]
+        e = _end_jump(turn)
+        assert _jump_to(e) == ((0, 1), (lt,)), 'BK_AIREND: turn %d end -> %s' % (t, _jump_to(e))
+        assert any(o['bsdxInfoCollectionList1'][0]['typeList'] == [2, 7, 16] and _jump_to(o) == ((0, 1), (lt,)) for o in _objs(turn, 71)), \
+            'BK_AIREND: turn %d has no 着地 -> turn %d' % (t, lt)
+        e['bsdxInfoCollectionList2'][0]['typeList'] = [0, 2]
+        e['bsdxInfoCollectionList2'][0]['paramList'] = []
+        out.append('turn %d F%d' % (t, e['startFrame']))
+    log.append('BK_AIREND %s: 時間切れ（%s）-> turn %d（着地モーション）を 技の終了 に（着地したら今までどおり turn %d）' % (
+        s['skillNameJapanese'], '・'.join(out), lt, lt))
+    return si
+
+
+def sw_sdhalf(w, log):
+    """SW_SDHALF: スウィングワイヤーの サーチダッシュ補正率（slot 30、SD の勢いが技中に残る %）の直値を mul 倍（空中版の写しも）。
+    「前の値から」のイベント（int1 1）は直値に付いてくるのでそのまま。"""
+    si, s = _skill(w, SW_NAME)
+    mul = MT.p('SW_SDHALF', 'mul')
+    out = []
+    for t, turn in enumerate(s['phasesInfo']):
+        for o in _objs(turn, 30):
+            if o['int1'] != 0:
+                continue
+            a, b_ = o.get('int2', 0), o.get('int4', 0)
+            o['int2'], o['int4'] = round(a * mul), round(b_ * mul)
+            if a or b_:
+                out.append('T%d F%d-%d %d->%d を %d->%d' % (t, o['startFrame'], o['endFrame'], a, b_, o['int2'], o['int4']))
+    assert out, 'SW_SDHALF: no slot 30'
+    log.append('SW_SDHALF %s: サーチダッシュ補正率 x%g（%s）' % (SW_NAME, mul, '、'.join(out)))
+    return si
+
+
+def galaxy_noauto(w, log):
+    """GALAXY_NOAUTO: ギャラクティックストライク turn 1（飛び上がり）の「標的との距離 □以下なら -> turn 2」（敵の頭上での自動発動）を外す。
+    ジャンプの頂点（ターン末 -> turn 2）と ボタンを離したら（GALAXY_RELEASE）は残る。"""
+    si, s = _skill(w, 'ギャラクティックストライク')
+    t1 = s['phasesInfo'][1]
+    u = _units(t1, 71)
+    assert len(u) == 1, 'GALAXY_NOAUTO: turn 1 slot 71 units'
+    ol = u[0]['skillInfoObjectList']
+    d = [o for o in ol if o['bsdxInfoCollectionList1'][0]['typeList'][:3] == [2, 3, 6]]
+    assert len(d) == 1 and _jump_to(d[0]) == ((0, 1), (2,)), 'GALAXY_NOAUTO: turn 1 distance jumps %d' % len(d)
+    assert any(o['bsdxInfoCollectionList1'][0]['typeList'] == [2, 4, 3] for o in ol), 'GALAXY_NOAUTO: GALAXY_RELEASE が先に要る'
+    dist = d[0]['bsdxInfoCollectionList1'][0]['paramList']
+    ol.remove(d[0])
+    log.append('GALAXY_NOAUTO ギャラクティックストライク turn 1: 「標的との距離 %s 以下なら -> turn 2」を削除（頂点・ボタンを離したら -> turn 2 は残す）' % dist)
+    return si
+
+
+def bit_nobody(w, log):
+    """BIT_NOBODY: 対空バルカンビットのビット本体（弾 bullet の turns = 落ちて走る段）の対メカの当たり（slot 41、1 ヒット）と
+    「残りメカ HIT 数が 0 なら -> 自爆（turn 2）」を外す = 発動前に敵の本体にぶつかって爆散しない。対弾の当たり・距離・時間で撃つ段は今までどおり。"""
+    bi, b = _bullet('BIT_NOBODY')
+    us = {nm for _, nm in _fire_users(None).get((4, bi), ())}
+    assert us == {MT.p('BIT_NOBODY', 'skill')}, 'BIT_NOBODY: %s fired by %s' % (b['skillNameJapanese'], us)
+    out = []
+    for t in MT.p('BIT_NOBODY', 'turns'):
+        turn = b['phasesInfo'][t]
+        h = _objs(turn, 41)
+        assert len(h) == 1 and h[0]['hitCount'] == 1, 'BIT_NOBODY: turn %d mech hits %s' % (t, [x.get('hitCount') for x in h])
+        u = _units(turn, 71)
+        assert len(u) == 1
+        ol = u[0]['skillInfoObjectList']
+        mh = [o for o in ol if o['bsdxInfoCollectionList1'][0]['typeList'][:3] == [2, 6, 0]]
+        assert len(mh) == 1, 'BIT_NOBODY: turn %d 残りメカHIT数 jumps %d' % (t, len(mh))
+        ol.remove(mh[0])
+        _drop(turn, 41)
+        out.append('turn %d' % t)
+    log.append('BIT_NOBODY %s: %s の対メカの当たり（体当たり 1 ヒット）と「残りメカ HIT 数 0 -> 自爆」を削除' % (b['skillNameJapanese'], '・'.join(out)))
+    return [(BULLET_WAZ, bi)]
+
+
+def rf_longhit(w, log):
+    """RF_LONGHIT: リバースフィールドの場（弾）の対メカの当たりを、場の絵が出ている間ずっとに。
+    turn 1 の当たり F10-27 を F0-27 に、turn 2（縮んで消える段）に同じ当たりを F(gap)-末 で足す（turn 1 の当たりの写し。ヒット間隔が続くように gap を空ける）。"""
+    bi, b = _bullet('RF_LONGHIT')
+    T = b['phasesInfo']
+    t1, t2 = T[1], T[2]
+    h = _units(t1, 41)
+    assert len(h) == 1 and len(h[0]['skillInfoObjectList']) == 1 and not _objs(t2, 41), 'RF_LONGHIT: hits %d / %d' % (len(h), len(_objs(t2, 41)))
+    o = h[0]['skillInfoObjectList'][0]
+    L1, L2 = _end_jump(t1)['startFrame'], _end_jump(t2)['startFrame']
+    f0 = o['startFrame']
+    assert o['endFrame'] == L1 and f0 > 0, 'RF_LONGHIT: turn 1 hit F%d-%d (turn end F%d)' % (f0, o['endFrame'], L1)
+    o['startFrame'] = 0
+    gap = MT.p('RF_LONGHIT', 'gap')
+    nu = copy.deepcopy(h[0])
+    _zero_offsets(nu)
+    nu['skillInfoUnknownList'] = []
+    nu['skillInfoObjectList'][0]['startFrame'], nu['skillInfoObjectList'][0]['endFrame'] = gap, L2
+    _put_unit(t2, nu)
+    log.append('RF_LONGHIT %s: 対メカの当たり turn 1 F%d-%d -> F0-%d、turn 2 に F%d-%d で同じ当たりを追加（%dF おき）' % (
+        b['skillNameJapanese'], f0, L1, L1, gap, L2, o.get('hitInterval')))
+    return [(BULLET_WAZ, bi)]
+
+
+def hammer_aircharge(w, log):
+    """HAMMER_AIRCHARGE: クラッシュハンマーを空中から出したとき、落下の段（turn）の F0 から溜め（slot 50）を 1F ごとに rate% 溜め、
+    叩きつけの当たり（溜め反映率 100）で 威力 x (100 + 溜め)%。甲 クラッシュハンマー Lv3（落下 turn 2 F0、蓄積する溜め 毎フレーム 1）と同じ設定。
+    地上で出したときは落下の段を通らないので溜めなし。slot 50 の形は Tama04 の甲 波動砲の溜め（蓄積する溜め int3 1）を写す。"""
+    si, s = _skill(w, MT.p('HAMMER_AIRCHARGE', 'skill'))
+    t, rate = MT.p('HAMMER_AIRCHARGE', 'turn'), MT.p('HAMMER_AIRCHARGE', 'rate')
+    turn = s['phasesInfo'][t]
+    assert not any(_objs(x, 50) for x in s['phasesInfo']), 'HAMMER_AIRCHARGE: already has 溜め'
+    assert any(o['bsdxInfoCollectionList1'][0]['typeList'] == [2, 7, 16] for o in _objs(turn, 71)), 'HAMMER_AIRCHARGE: turn %d is not the fall' % t
+    hs = [h for x in s['phasesInfo'] for h in _objs(x, 41)]
+    assert hs and all(h.get('chargeDamageRate') == 100 for h in hs), 'HAMMER_AIRCHARGE: 溜め反映率 %s' % [h.get('chargeDamageRate') for h in hs]
+    tpl = None
+    for s_ in _NEW[BULLET_WAZ]['skillList']:
+        for t_ in (s_ or {}).get('phasesInfo', ()):
+            for u in _units(t_, 50):
+                c = u['skillInfoObjectList'][0]['ceventChargeUnitList']
+                if len(c) == 2 and c[1]['data'].get('int3') == 1:
+                    tpl = tpl or u
+    assert tpl, 'HAMMER_AIRCHARGE: no slot 50 template'
+    # 12/08: 溜め（+0x17b4）は slot 50 のイベントが有効なフレームだけ書き直される（exe 0x60c62c-0x60c66b）。F0 だけのイベントでは「+rate」が 1 回入るだけで、
+    # 落下の長さで変わらなかった（ゲンハの 神・昇天跳撃 で 作者が実機で確認、調査記録 126）。落下の段の全体（F0..L）を「0 -> rate x L」で補間し、
+    # 落下を続けるループの段（loop_turn、10F のくり返し）は「前の値 + 0 -> 前の値 + rate x 長さ」で足し続ける。
+    def mk(f0, f1, rel):
+        u = copy.deepcopy(tpl); _zero_offsets(u); u['skillInfoUnknownList'] = []
+        o = u['skillInfoObjectList'][0]; o['startFrame'], o['endFrame'] = f0, f1
+        c0, c1 = o['ceventChargeUnitList']
+        c0['data'].update(int1=0, int2=0, int3=0, int4=0, startFrame=0, endFrame=f1 - f0)
+        c1['data'].update(int1=1 if rel else 0, int2=0, int3=1 if rel else 0, int4=rate * (f1 - f0 + (1 if rel else 0)), startFrame=0, endFrame=f1 - f0)
+        u['skillInfoObjectList'] = [o]
+        return u
+    L = max(o['endFrame'] for o in _objs(turn, 71))
+    _put_unit(turn, mk(0, L, False))
+    rows = ['turn %d F0-%d 0 -> %d' % (t, L, rate * L)]
+    lt = MT.p('HAMMER_AIRCHARGE', 'loop_turn')
+    if lt is not None:
+        tl = s['phasesInfo'][lt]
+        js = _objs(tl, 71)
+        assert any(o['bsdxInfoCollectionList1'][0]['typeList'] == [2, 7, 16] for o in js) and _end_jump(tl)['bsdxInfoCollectionList2'][0]['paramList'] == [lt],             'HAMMER_AIRCHARGE: turn %d is not the falling loop' % lt
+        Ll = _end_jump(tl)['startFrame']
+        _put_unit(tl, mk(0, Ll, True))
+        rows.append('ループの turn %d F0-%d 前の値 + %d' % (lt, Ll, rate * (Ll + 1)))
+    log.append('HAMMER_AIRCHARGE %s（空中の落下）: 溜め %d%%/F（%s。叩きつけの威力 x (100 + 溜め)%%）' % (s['skillNameJapanese'], rate, '、'.join(rows)))
+    return si
+
+
+
+def hammer_fallkeep(w, log):
+    """HAMMER_FALLKEEP（作者 12/11、調査記録 130）: クラッシュハンマーの落下（turn 1）で縦速度が最速（例 -13）に達した後の遅い一定値（-6）を最速の値に。
+    落下を続けるループ（turn 5）の一定値も同じ値に。"""
+    si, s = _skill(w, MT.p('HAMMER_FALLKEEP', 'skill'))
+    t0, tl = MT.p('HAMMER_FALLKEEP', 'turns')
+    ph = s['phasesInfo']
+    os_ = sorted(_objs(ph[t0], 19), key=lambda o: o['startFrame'])
+    vmax = min(min(o['int2'], o['int5']) for o in os_)
+    ip = max(i for i, o in enumerate(os_) if min(o['int2'], o['int5']) == vmax)
+    after = os_[ip + 1:]
+    assert after and all(o['int2'] == o['int5'] and vmax < o['int2'] < 0 for o in after), 'HAMMER_FALLKEEP: turn %d after the peak %s' % (t0, after)
+    rows = ['turn %d F%d-%d %d -> %d' % (t0, o['startFrame'], o['endFrame'], o['int2'], vmax) for o in after]
+    for o in after:
+        o['int2'] = o['int5'] = vmax
+    ol = _objs(ph[tl], 19)
+    assert ol and all(o['int2'] == o['int5'] and vmax < o['int2'] < 0 for o in ol), 'HAMMER_FALLKEEP: loop turn %d %s' % (tl, ol)
+    for o in ol:
+        rows.append('turn %d F%d-%d %d -> %d' % (tl, o['startFrame'], o['endFrame'], o['int2'], vmax))
+        o['int2'] = o['int5'] = vmax
+    log.append('HAMMER_FALLKEEP %s: 落下の縦速度を最速 %d px/F のまま（%s）' % (s['skillNameJapanese'], vmax, '、'.join(rows)))
+    return si
+
+
+def bu_fallkeep(w, log):
+    """BU_FALLKEEP（作者 12/13、調査記録 142）: ブーストアッパーの落下（BU_FALL で足した turn）で、縦速度が最速（例 -24）に達した後の遅い一定値（-5）を最速の値に。
+    HAMMER_FALLKEEP と同じ作り。BU_FALL より後に実行する。"""
+    si, s = _skill(w, MT.p('BU_FALLKEEP', 'skill'))
+    t = MT.p('BU_FALLKEEP', 'turn')
+    ph = s['phasesInfo']
+    assert len(ph) == t + 1, 'BU_FALLKEEP: expected the fall turn %d to be the last (BU_FALL first)' % t
+    os_ = sorted(_objs(ph[t], 19), key=lambda o: o['startFrame'])
+    vmax = min(min(o['int2'], o['int5']) for o in os_)
+    ip = max(i for i, o in enumerate(os_) if min(o['int2'], o['int5']) == vmax)
+    after = os_[ip + 1:]
+    assert after and all(o['int2'] == o['int5'] and vmax < o['int2'] < 0 for o in after), 'BU_FALLKEEP: turn %d after the peak %s' % (t, after)
+    rows = ['turn %d F%d-%d %d -> %d' % (t, o['startFrame'], o['endFrame'], o['int2'], vmax) for o in after]
+    for o in after:
+        o['int2'] = o['int5'] = vmax
+    log.append('BU_FALLKEEP %s: 落下の縦速度を最速 %d px/F のまま（%s）' % (s['skillNameJapanese'], vmax, '、'.join(rows)))
+    return si
+
+
+
+def sw_move(w, log):
+    """SW_MOVE（作者 12/11、調査記録 131）: スウィングワイヤーの全ターンの移動補正率（slot 24、F0 の一定値）を x rate。"""
+    si, s = _skill(w, MT.p('SW_MOVE', 'skill'))
+    r = MT.p('SW_MOVE', 'rate')
+    rows = []
+    for t, turn in enumerate(s['phasesInfo']):
+        os_ = _objs(turn, 24)
+        assert len(os_) == 1 and os_[0]['int1'] == 0 and os_[0]['startFrame'] == 0 and os_[0]['int4'] > 0, 'SW_MOVE: turn %d slot 24 %s' % (t, os_)
+        v0 = os_[0]['int4']
+        os_[0]['int4'] = int(v0 * r + 0.5)
+        rows.append('T%d %d -> %d' % (t, v0, os_[0]['int4']))
+    log.append('SW_MOVE %s: 移動補正率 x%g（%s）' % (s['skillNameJapanese'], r, '、'.join(rows)))
+    return si
+
+
+
+def hm_lift(w, log):
+    """HM_LIFT（作者 12/11、調査記録 131）: ホーミングミサイルの爆発（Tama04、対メカの当たり）の のけぞりの空中欄（18）の
+    吹き飛び規模 int10 = lift、吹き飛び重力 int11 = grav、ﾋｯﾄﾊﾞｯｸ（のけぞり時）int4 = stun。MINE_LIFT と同じ形。"""
+    tw = _NEW.get(BULLET_WAZ)
+    bi, b = _skill(tw, MT.p('HM_LIFT', 'bullet'))
+    lift, grav, st = MT.p('HM_LIFT', 'lift'), MT.p('HM_LIFT', 'grav'), MT.p('HM_LIFT', 'stun')
+    ch = []
+    for t in MT.p('HM_LIFT', 'turns'):
+        for h in _objs(b['phasesInfo'][t], 41):
+            if h['attackTargetType'] != 1:
+                continue
+            c = _cols(h)
+            assert c[18]['int10'] == 0, 'HM_LIFT: air column %s' % c[18]
+            s_ = st if t in MT.p('HM_LIFT', 'stun_turns') else c[18]['int4']   # 12/13 のけぞり時間は stun_turns（爆風）だけ
+            ch.append('turn %d 空中欄 規模/重力 %d/%d -> %d/%d、ﾋｯﾄﾊﾞｯｸ（のけぞり時）%d -> %d' % (t, c[18]['int10'], c[18]['int11'], lift, grav, c[18]['int4'], s_))
+            c[18]['int10'], c[18]['int11'], c[18]['int4'] = lift, grav, s_
+    assert ch, 'HM_LIFT: no hit'
+    log.append('HM_LIFT %s: %s' % (b['skillNameJapanese'], '、'.join(ch)))
+    return [(BULLET_WAZ, bi)]
+
+
+
+def fall_hit(w, log):
+    """FALL_HIT（作者 12/11、調査記録 133）: ミサイルの飛んでいる段の直撃の当たりを頂点（縦速度が初めて負になるフレーム）で
+    上昇分・落下分に分け、それぞれの表示威力・最低値を指定値に（甲 DDミサイル・グラルパトンの上昇の段 / 落下の段の写し方）。"""
+    tw = _NEW.get(BULLET_WAZ)
+    out, rows = [], []
+    for r in MT.p('FALL_HIT', 'rules'):
+        bi, b = _skill(tw, r['bullet'])
+        turn = b['phasesInfo'][r['turn']]
+        L = _end_jump(turn)['startFrame'] + 1
+        vz = _vz_profile(_objs(turn, 19), L)
+        a = next(i for i, v in enumerate(vz) if v < 0)
+        hit = [(u, o) for u in _units(turn, 41) for o in u['skillInfoObjectList']
+               if o.get('attackTargetType') == 1 and o.get('slotNum', 41) == 41]
+        assert len(hit) == 1 and hit[0][1]['startFrame'] == 0 and hit[0][1]['endFrame'] >= a, 'FALL_HIT: %s hits %s' % (r['bullet'], [o['startFrame'] for _, o in hit])
+        u, o = hit[0]
+        o2 = copy.deepcopy(o); _zero_offsets(o2)
+        o2['startFrame'], o['endFrame'] = a, a - 1
+        u['skillInfoObjectList'].insert(u['skillInfoObjectList'].index(o) + 1, o2)
+        def setp(h, spec, tag):
+            pw = [hu for hu in h['ceventHitUnitList'] if hu.get('unitSlotNum') == 6]
+            assert len(pw) == 1 and len(pw[0]['data']['bsdxInfoCollectionList'][0]['paramList']) == 1, 'FALL_HIT: power %s' % r['bullet']
+            p0, m0 = pw[0]['data']['bsdxInfoCollectionList'][0]['paramList'][0], h['minDamage']
+            if spec:
+                p = round(spec['disp'] * 2 / 3)
+                pw[0]['data']['bsdxInfoCollectionList'][0]['paramList'] = [p]
+                h['minDamage'] = spec['min']
+            p1 = pw[0]['data']['bsdxInfoCollectionList'][0]['paramList'][0]
+            return '%s F%d-%d 表示 %d -> %d・最低 %d -> %d' % (tag, h['startFrame'], h['endFrame'], int(p0 * 1.5), int(p1 * 1.5), m0, h['minDamage'])
+        rows.append('%s turn %d（頂点 F%d）: %s / %s' % (r['bullet'], r['turn'], a, setp(o, r.get('rise'), '上昇'), setp(o2, r.get('fall'), '落下')))
+        out.append((BULLET_WAZ, bi))
+    log.append('FALL_HIT: ' + '、'.join(rows))
+    return out
+
+
+def epx_move(w, log):
+    """EPX_MOVE（作者 12/01、調査記録 122 追記）: EPX手榴弾の全ターンの移動補正率（slot 24、各ターン F0 で 0）を甲 手榴弾Lv3 と同じ形に:
+    turn 0 F a-b で 100 -> v（前の値から）、以後の各ターン F0 に v、最後のターンの終わり end_frames F で v -> 100。"""
+    si, s = _skill(w, MT.p('EPX_MOVE', 'skill'))
+    a, b, v = MT.p('EPX_MOVE', 'start')
+    ef = MT.p('EPX_MOVE', 'end_frames')
+    ph = s['phasesInfo']
+    out = []
+    for t, turn in enumerate(ph):
+        o24 = _objs(turn, 24)
+        assert len(o24) == 1 and o24[0]['startFrame'] == 0 and o24[0]['int1'] == 0 and o24[0].get('int4', 0) == 0, 'EPX_MOVE: turn %d slot 24 %s' % (t, o24)
+        L = _end_jump(turn)['startFrame'] + 1
+        tpl = o24[0]
+        if t == 0:
+            objs = [dict(tpl, int1=1, int2=0, int4=v, offset=0, startFrame=a, endFrame=b)]
+        else:
+            objs = [dict(tpl, int1=0, int2=0, int4=v, offset=0, startFrame=0, endFrame=0)]
+        if t == len(ph) - 1:
+            assert L > ef + 1, 'EPX_MOVE: last turn %dF' % L
+            objs.append(dict(tpl, int1=1, int2=0, int4=100, offset=0, startFrame=L - ef, endFrame=L - 1))
+        _units(turn, 24)[0]['skillInfoObjectList'] = objs
+        out.append('T%d %s' % (t, ' / '.join('F%d-%d%s%d' % (o['startFrame'], o['endFrame'], ' ->' if o['int1'] else ' =', o['int4']) for o in objs)))
+    log.append('EPX_MOVE %s: 移動補正率 0 -> 甲 手榴弾と同じ形（%s）' % (s['skillNameJapanese'], '、'.join(out)))
+    return si
+
+
+# ---------------------------------------------------------------- 2026-12-10 透の技の追加調整（作者、調査記録 127）
+def _vz_profile(objs, L, v0=0.0):
+    """slot 19（縦速度 px/F）のイベントから、各フレームの縦速度を求める。区間のあるイベントは int2 -> int5 を線形に補間、
+    イベントの無いフレームは前の値のまま（重力 0 のターン用。呼ぶ側で重力 0 を確かめる）。"""
+    ev = sorted(objs, key=lambda o: o['startFrame'])
+    v, out = v0, []
+    for f in range(L):
+        for o in ev:
+            a, b = o['startFrame'], o['endFrame']
+            if a <= f <= b:
+                v = o['int2'] if a == b else o['int2'] + (o['int5'] - o['int2']) * (f - a) / (b - a)
+        out.append(v)
+    return out
+
+
+def _vz_events(tpl, vs):
+    """各フレームの縦速度 vs（小数可）を、累積の位置が合うように整数の px/F に丸め（累積を四捨五入した差）、
+    同じ値が続くところを 1 つのイベント（int2 = int5、毎フレーム書く）にまとめる。"""
+    import math
+    R = lambda x: math.floor(x + 0.5)
+    c, prev, ws = 0.0, 0, []
+    for v in vs:
+        c += v
+        ws.append(R(c) - prev); prev = R(c)
+    out, f = [], 0
+    while f < len(ws):
+        g = f
+        while g + 1 < len(ws) and ws[g + 1] == ws[f]:
+            g += 1
+        o = copy.deepcopy(tpl)
+        o.update(int1=0, int2=ws[f], int3=0, int4=0, int5=ws[f], int6=0, startFrame=f, endFrame=g, offset=0)
+        out.append(o); f = g + 1
+    return out, ws
+
+
+def if_active(w, log):
+    """IF_ACTIVE（作者 12/10）: インペリアルファイナルの本体の当たり（turn 2、F0-13）の持続を frames F に（F0 から）。
+    IF_STAGE が置いた「当たったら -> 新ターン」の条件（F0-13）はそのまま（当たりが無いフレームでは成り立たない）。"""
+    si, s = _skill(w, 'インペリアルファイナル')
+    n = MT.p('IF_ACTIVE', 'frames')
+    hs = _objs(s['phasesInfo'][2], 41)
+    assert len(hs) == 1 and hs[0]['startFrame'] == 0 and hs[0]['endFrame'] == 13 and hs[0]['hitCount'] == 1, 'IF_ACTIVE: turn 2 hit F%s-%s' % (
+        hs[0]['startFrame'], hs[0]['endFrame'])
+    assert 1 <= n <= 13
+    hs[0]['endFrame'] = n - 1
+    log.append('IF_ACTIVE インペリアルファイナル turn 2 本体の当たり: F0-13（14F）-> F0-%d（%dF）' % (n - 1, n))
+    return si
+
+
+def fc_armor_up(w, log):
+    """FC_ARMOR_UP（作者 12/10）: モーションの長い FC の装甲（slot 36）を増やす。
+    * add の技: 今ある装甲のイベント（段階 > 0）をすべて +add（0 に戻すイベントの位置はそのまま）。
+    * new の技（今は装甲なし）: on（ターン, F）に段階 level、off（ターン, F）に 0（最後の発射の次のフレーム）。"""
+    out, done = [], []
+    k = MT.p('FC_ARMOR_UP', 'add')
+    for name in MT.p('FC_ARMOR_UP', 'skills'):
+        si, s = _skill(w, name)
+        ch = []
+        for t, turn in enumerate(s['phasesInfo']):
+            for o in _objs(turn, 36):
+                if o['int4'] > 0:
+                    ch.append('T%d F%d %d->%d' % (t, o['startFrame'], o['int4'], o['int4'] + k))
+                    o['int4'] += k
+        assert ch, 'FC_ARMOR_UP: %s has no armor' % name
+        done.append('%s（%s）' % (name, '、'.join(ch))); out.append((SELF_WAZ, si))
+    tpl = _unit_tpl([w], 36)
+    for name, v in MT.p('FC_ARMOR_UP', 'new').items():
+        si, s = _skill(w, name)
+        ph = s['phasesInfo']
+        assert not any(_objs(t, 36) for t in ph), 'FC_ARMOR_UP: %s already has armor' % name
+        (t0, f0), (t1, f1) = v['on'], v['off']
+        fires = [(t, o['startFrame']) for t, turn in enumerate(ph) for o in _objs(turn, 48)]
+        assert max(fires) == (t1, f1 - 1), 'FC_ARMOR_UP: %s last fire %s, off at T%d F%d' % (name, max(fires), t1, f1)
+        _put_unit(ph[t0], _mk_unit(tpl, [dict(int1=0, int2=0, int3=0, int4=v['level'], startFrame=f0, endFrame=f0)]))
+        _put_unit(ph[t1], _mk_unit(tpl, [dict(int1=0, int2=0, int3=0, int4=0, startFrame=f1, endFrame=f1)]))
+        done.append('%s（新規 段階 %d: T%d F%d -> T%d F%d で 0。最後の発射 T%d F%d）' % (name, v['level'], t0, f0, t1, f1, t1, f1 - 1))
+        out.append((SELF_WAZ, si))
+    log.append('FC_ARMOR_UP 装甲 +%d: %s' % (k, ' / '.join(done)))
+    return out
+
+
+def mk_alttrack(w, log):
+    """MK_ALTTRACK（作者 12/10）: マインナックルの突進（空中版）〜拳〜吸着ﾏｲﾝの発射のターンに、高度の追尾（slot 20 追尾ジャンプ力、
+    「最大増分(1=0.01)」）を各ターンの F0 から終わりまで置く。値は甲 マインナックルLv1-3 の突進（100 -> 10）の半分（50 -> 5）を各ターンで。
+    GROUND_ARMOR の後に当てる（turn 0 が地上版・空中版の振り分けなら空中版の突進だけ。地上版の突進には付けない）。拳・発射のターンは共通。"""
+    si, s = _skill(w, 'マインナックル')
+    ph = s['phasesInfo']
+    dash = 0
+    if not any(_objs(ph[0], k) for k in (0, 18, 41)):       # GROUND_ARMOR の振り分け（長さ 0）
+        js = _objs(ph[0], 71)
+        assert len(js) == 2 and js[0]['bsdxInfoCollectionList1'][0]['typeList'] == [2, 7, 16], 'MK_ALTTRACK: turn 0 is not the ground/air branch'
+        dash = js[1]['bsdxInfoCollectionList2'][0]['paramList'][0]
+    turns = [dash] + MT.p('MK_ALTTRACK', 'turns')
+    assert _objs(ph[dash], 18) and _objs(ph[2], 41) and _objs(ph[3], 48), 'MK_ALTTRACK: turns are not dash / punch / fire'
+    tw = _NEW.get(BULLET_WAZ)
+    tpl = None
+    for s_ in tw['skillList']:
+        for t_ in (s_ or {}).get('phasesInfo', ()):
+            for u_ in _units(t_, 20):
+                os_ = u_['skillInfoObjectList']
+                if tpl is None and os_ and len(os_[0].get('ceventHeightUnitList') or []) == 1 and os_[0]['ceventHeightUnitList'][0]['unitSlotNum'] == 1:
+                    tpl = u_
+    assert tpl is not None, 'MK_ALTTRACK: no slot 20 template in %s' % BULLET_WAZ
+    lo, hi = MT.p('MK_ALTTRACK', 'max_inc')
+    done = []
+    for t in turns:
+        turn = ph[t]
+        assert not _objs(turn, 20), 'MK_ALTTRACK: turn %d already has slot 20' % t
+        L = _end_jump(turn)['startFrame'] + 1
+        u = copy.deepcopy(tpl)
+        o = u['skillInfoObjectList'][0]
+        u['skillInfoObjectList'] = [o]; u['skillInfoUnknownList'] = []
+        o.update(offset=0, int1=0, startFrame=0, endFrame=L - 1)
+        o['ceventHeightUnitList'][0]['data'].update(offset=0, int1=0, int2=lo, int3=0, int4=0, int5=hi, int6=0, startFrame=0, endFrame=L - 1)
+        _put_unit(turn, u)
+        done.append('turn %d（%dF）' % (t, L))
+    log.append('MK_ALTTRACK マインナックル 高度追尾（slot 20 最大増分 %d -> %d）: %s（turn %d = 空中の突進）' % (lo, hi, '・'.join(done), dash))
+    return si
+
+
+def mine_lift(w, log):
+    """MINE_LIFT（作者 12/10）: マインナックルの吸着ﾏｲﾝの爆発（Tama04、対メカの当たり）の のけぞりの空中欄（18）の
+    吹き飛び規模 int10 = lift、吹き飛び重力 int11 = grav。甲 マインナックル爆風（Bomb.waz 35）の空中欄 20 / 20 を、高さ 0.6 倍
+    （頂点 H = 2·規模²/重力: 40 px -> 22.5 px）・重力は同じに。地上欄・空中→地上欄・ダウン欄は今のまま（甲も地上欄は規模 0）。"""
+    tw = _NEW.get(BULLET_WAZ)
+    bi, b = _skill(tw, MT.p('MINE_LIFT', 'bullet'))
+    ch = []
+    for t, turn in enumerate(b['phasesInfo']):
+        for h in _objs(turn, 41):
+            if h['attackTargetType'] != 1:
+                continue
+            c = _cols(h)
+            assert c[18]['int1'] == 0 and c[18]['int10'] == 0, 'MINE_LIFT: air column %s' % c[18]
+            st = MT.p('MINE_LIFT', 'stun', c[18]['int4'])
+            ch.append('turn %d 空中欄 規模/重力 %d/%d -> %d/%d、ﾋｯﾄﾊﾞｯｸ（のけぞり時）%d -> %d' % (
+                t, c[18]['int10'], c[18]['int11'], MT.p('MINE_LIFT', 'lift'), MT.p('MINE_LIFT', 'grav'), c[18]['int4'], st))
+            c[18]['int10'], c[18]['int11'], c[18]['int4'] = MT.p('MINE_LIFT', 'lift'), MT.p('MINE_LIFT', 'grav'), st
+    assert len(ch) == 1, 'MINE_LIFT: expected one mech hit, got %s' % ch
+    log.append('MINE_LIFT %s: %s' % (b['skillNameJapanese'], ', '.join(ch)))
+    return [(BULLET_WAZ, bi)]
+
+
+def bu_launch2(w, log):
+    """BU_LAUNCH2（作者 12/10、調査記録 128）: ブーストアッパー turn 2 の対メカの当たり（2 段目）の のけぞり 空中欄（18）の
+    吹っ飛び規模 int10 = lift（重力 int11 はそのまま）。原作では 1 段目で少し浮いた敵に 2 段目の打ち上げが重なり
+    頂点 約 130 px（約 1.45 体）。DiveX はヒットストップ直後のほぼ地面から 100/182 = 110 px。2·規模²/重力 で 109 -> 130 px。"""
+    si, s = _skill(w, 'ブーストアッパー')
+    ch = []
+    for h in _objs(s['phasesInfo'][2], 41):
+        if h['attackTargetType'] != 1:
+            continue
+        c = _cols(h)
+        assert c[18]['int1'] == 1 and c[18]['int10'] == 100 and c[18]['int11'] == 182, 'BU_LAUNCH2: air column %s' % c[18]
+        ch.append('turn 2 空中欄 規模/重力 %d/%d -> %d/%d' % (c[18]['int10'], c[18]['int11'], MT.p('BU_LAUNCH2', 'lift'), c[18]['int11']))
+        c[18]['int10'] = MT.p('BU_LAUNCH2', 'lift')
+    assert len(ch) == 1, 'BU_LAUNCH2: expected one mech hit, got %s' % ch
+    log.append('BU_LAUNCH2 %s: %s' % (s['skillNameJapanese'], ', '.join(ch)))
+    return si
+
+
+def bu_selfstop(w, log):
+    """BU_SELFSTOP（作者 12/10、調査記録 128）: ブーストアッパー turn 0（1 段目）の対メカの当たりの 自機側ヒットストップ int16 を
+    frames に（被弾側 int15 はそのまま）。敵が先に浮き始めてから透が turn 2 で上がるようにし、背の低い敵への 2 段目の空振りを防ぐ
+    （TOUCHCARRY 撤回で turn 2 の出だしが 24/18/18 px/F になり、敵が浮く約 4F 前に透が頭の上へ抜けていた）。"""
+    si, s = _skill(w, 'ブーストアッパー')
+    ch = []
+    for h in _objs(s['phasesInfo'][0], 41):
+        if h['attackTargetType'] != 1:
+            continue
+        assert h['int15'] == 20 and h['int16'] == 20, 'BU_SELFSTOP: hitstop %s/%s' % (h['int15'], h['int16'])
+        ch.append('turn 0 ヒットストップ 被弾側/自機 %d/%d -> %d/%d' % (h['int15'], h['int16'], h['int15'], MT.p('BU_SELFSTOP', 'frames')))
+        h['int16'] = MT.p('BU_SELFSTOP', 'frames')
+    assert len(ch) == 1, 'BU_SELFSTOP: expected one mech hit, got %s' % ch
+    log.append('BU_SELFSTOP %s: %s' % (s['skillNameJapanese'], ', '.join(ch)))
+    return si
+
+
+def bu_hold(w, log):
+    """BU_HOLD（作者 12/10、調査記録 128 案 A）: ブーストアッパー turn 2（2 段目）の頭で透を frames F その場に止める。
+    turn 2 の F1 以降に始まる物を frames F 後ろへずらし（F0 から続く物は終わりだけ延ばす）、F1-frames に縦速度 0・重力 0 を置く。
+    攻撃（slot 41）は始まりを F1 のまま終わりだけ延ばす = 止まっている間に 2 段目が当たる。原作は透が敵に触れている間止まり、
+    2 段目は 1 段目の 12F 後（BFE 0x444560、調査記録 30）。背の低い敵の上へ判定が抜けて空振りするのを防ぐ。"""
+    k = MT.p('BU_HOLD', 'frames')
+    si, s = _skill(w, 'ブーストアッパー')
+    turn = s['phasesInfo'][2]
+    v19 = sorted(_objs(turn, 19), key=lambda o: o['startFrame'])
+    g21 = _objs(turn, 21)
+    assert v19 and v19[0]['startFrame'] == 1 and len(g21) == 1 and g21[0]['startFrame'] == 1, 'BU_HOLD: turn 2 vz/gravity layout'
+    n = 0
+    for u in turn['skillUnitCollection']:
+        for o in u['skillInfoObjectList']:
+            a, b = o.get('startFrame', 0), o.get('endFrame', 0)
+            if u['unitQuantity'] == 41 or (a == 0 and b > 0):
+                o['endFrame'] = b + k; n += 1
+            elif a >= 1:
+                o['startFrame'], o['endFrame'] = a + k, b + k; n += 1
+    z = copy.deepcopy(v19[0]); z['int2'] = z['int5'] = 0; z['startFrame'], z['endFrame'] = 1, k
+    _units(turn, 19)[0]['skillInfoObjectList'].insert(0, z)
+    g = copy.deepcopy(g21[0]); g['startFrame'] = g['endFrame'] = 1
+    _units(turn, 21)[0]['skillInfoObjectList'].insert(0, g)
+    log.append('BU_HOLD %s: turn 2 の F1-%d は縦速度 0・重力 0（%d 個の物を %dF 後ろへ / 終わりを延長、攻撃は F1 から）' % (s['skillNameJapanese'], k, n, k))
+    return si
+
+
+def at_falldelay(w, log):
+    """AT_FALLDELAY（作者 12/10）: エア・タックル turn 2（突進の後、F0-7 は縦速度 0 で浮き、F8 から落下）の落下を frames F 遅らせる。
+    F1 以降に始まる物を frames F 後ろへ、F0 から続く物（縦速度 0・速度）は終わりを延長。turn 31F -> 31+frames F。"""
+    k = MT.p('AT_FALLDELAY', 'frames')
+    si, s = _skill(w, 'エア・タックル')
+    turn = s['phasesInfo'][2]
+    v19 = sorted(_objs(turn, 19), key=lambda o: o['startFrame'])
+    assert len(s['phasesInfo']) == 3 and v19[0]['startFrame'] == 0 and v19[0]['endFrame'] == 7 and not v19[0].get('int2') and \
+        v19[1]['startFrame'] == 8 and v19[1]['int2'] < 0 and not _objs(turn, 41), 'AT_FALLDELAY: turn 2 layout'
+    n = 0
+    for u in turn['skillUnitCollection']:
+        for o in u['skillInfoObjectList']:
+            a, b = o.get('startFrame', 0), o.get('endFrame', 0)
+            if a == 0 and b > 0:
+                o['endFrame'] = b + k; n += 1
+            elif a >= 1:
+                o['startFrame'], o['endFrame'] = a + k, b + k; n += 1
+    log.append('AT_FALLDELAY %s: turn 2 の落下 F8 -> F%d（%d 個の物をずらす / 延長、turn %dF）' % (s['skillNameJapanese'], 8 + k, n, 31 + k))
+    return si
+
+
+def seiryu_sdkeep(w, log):
+    """SEIRYU_SDKEEP（作者 12/10、調査記録 129）: 青龍刀の全ターンから slot 30（ｻｰﾁﾀﾞｯｼｭ補正率）を外す。甲 デュアルハーケン Lv3 には
+    slot 30 が無く、サーチダッシュの勢いのまま撃つとほとんど落ちない。青龍刀は変換由来の 77/60/28/7/0 % で勢いを削っていた。"""
+    si, s = _skill(w, '青龍刀')
+    # 12/10 夜 2: slot 27/28（重力・ジャンプ力の補正率 100、VRATE が入りの F0 に置く）も外す。甲 デュアルハーケン・メタルハーベスター
+    # （サーチダッシュ中は落ちない）は入りに slot 27 を持たない（ハーベスターは T4 F18 で初めて 100 に戻す）。サーチダッシュ中の
+    # 重力の補正率（推定 0）を引き継がせるため。
+    for q in MT.p('SEIRYU_SDKEEP', 'slots', [30]):
+        n = sum(_drop(turn, q) or 0 for turn in s['phasesInfo'])
+        assert n > 0, 'SEIRYU_SDKEEP: no slot %d' % q
+        log.append('SEIRYU_SDKEEP %s: slot %d を %d 個外した' % (s['skillNameJapanese'], q, n))
+    return si
+
+
+def seiryu_movekeep(w, log):
+    """SEIRYU_MOVEKEEP（作者 12/10、調査記録 129）: 青龍刀の slot 24（ﾍﾞｸﾄﾙ補正率：移動）を甲 デュアルハーケン Lv3 の形に。
+    青龍刀は全ターン F0 に値 0 の物（= 移動の補正率 0、入ったときの勢いを毎ターン消す）。甲は入りの T0 F0 に int1 1 の物が 1 個だけ。
+    入りのターン（SEIRYU_VINERTIA が重力 25 を置いたターン）の slot 24 を int1 1 に、ほかのターンの slot 24 は外す。"""
+    si, s = _skill(w, '青龍刀')
+    entry = [t for t, turn in enumerate(s['phasesInfo']) if any(o.get('int5') == 25 for o in _objs(turn, 21))]
+    assert entry, 'SEIRYU_MOVEKEEP: run after SEIRYU_VINERTIA'
+    n_drop = n_set = 0
+    for t, turn in enumerate(s['phasesInfo']):
+        os_ = _objs(turn, 24)
+        if not os_:
+            continue
+        assert all(not any(o.get(k) for k in ('int1', 'int2', 'int3', 'int4', 'int5')) for o in os_), 'SEIRYU_MOVEKEEP: turn %d slot 24 %s' % (t, os_)
+        if t in entry:
+            for o in os_:
+                o['int1'] = 1; n_set += 1
+        else:
+            n_drop += _drop(turn, 24)
+    log.append('SEIRYU_MOVEKEEP %s: slot 24 を入りのターン %s で int1 1 に（%d 個）、ほか %d 個を外した' % (s['skillNameJapanese'], entry, n_set, n_drop))
+    return si
+
+
+def excal_armor(w, log):
+    """EXCAL_ARMOR（作者 12/11）: エクスカリバーの剣を出すターン（turns、装甲なし）にも装甲 level を置き、最後の剣（slot 48 の最後の発射）の
+    次のフレームで 0 に。FC_ARMOR_UP（+2 で 5）の後に当てる。"""
+    si, s = _skill(w, 'エクスカリバー')
+    ph = s['phasesInfo']
+    lv, turns = MT.p('EXCAL_ARMOR', 'level'), MT.p('EXCAL_ARMOR', 'turns')
+    fires = [(t, o['startFrame']) for t, turn in enumerate(ph) for o in _objs(turn, 48)]
+    lt, lf = max(fires)
+    assert lt == turns[-1] and all(not _objs(ph[t], 36) for t in turns), 'EXCAL_ARMOR: turns %s / last fire T%d F%d' % (turns, lt, lf)
+    assert any(o['int4'] == lv for t in range(len(ph)) for o in _objs(ph[t], 36)), 'EXCAL_ARMOR: level %d is not the skill armor' % lv
+    tpl = _unit_tpl([w], 36)
+    for t in turns:
+        ev = [dict(int1=0, int2=0, int3=0, int4=lv, startFrame=0, endFrame=0)]
+        if t == lt:
+            ev.append(dict(int1=0, int2=0, int3=0, int4=0, startFrame=lf + 1, endFrame=lf + 1))
+        _put_unit(ph[t], _mk_unit(tpl, ev))
+    log.append('EXCAL_ARMOR %s: 装甲 %d を turn %s の F0 に、最後の剣 T%d F%d の次 F%d で 0' % (s['skillNameJapanese'], lv, turns, lt, lf, lf + 1))
+    return si
+
+
+def _spread(w):
+    si, s = _skill(w, 'スプレッドパンチ')
+    ph = s['phasesInfo']
+    js = _objs(ph[2], 71)
+    assert len(ph) == 8 and len(js) == 2 and js[0]['bsdxInfoCollectionList1'][0]['typeList'] == [2, 7, 16] and \
+        js[0]['bsdxInfoCollectionList2'][0]['paramList'] == [6] and js[1]['bsdxInfoCollectionList2'][0]['paramList'] == [7], \
+        'SPREAD: turn 2 is not 着地 -> 6 / 空中 -> 7'
+    return si, s, ph
+
+
+def spread_airgrav(w, log):
+    """SPREAD_AIRGRAV（作者 12/10）: スプレッドパンチの空中の突進（turn 7、重力 0 で slot 19 の縦速度で落ちる）の落ち方を rate 倍に。
+    各フレームの縦速度（補間を含む）を rate 倍し、累積の位置が合うように整数 px/F に丸めて書き直す（地上の突進 turn 6 は縦 0 のまま）。"""
+    si, s, ph = _spread(w)
+    t7 = ph[7]
+    o19, o21 = _objs(t7, 19), _objs(t7, 21)
+    assert len(_units(t7, 19)) == 1 and len(o21) == 1 and o21[0]['startFrame'] == 0 and not any(o21[0].get('int%d' % k) for k in range(1, 7)), \
+        'SPREAD_AIRGRAV: turn 7 gravity is not 0'
+    L = max(o['endFrame'] for o in _objs(t7, 71)) + 1
+    assert _objs(t7, 41) and min(o['int5'] for o in o19) < 0, 'SPREAD_AIRGRAV: turn 7 is not the falling air dash'
+    r = MT.p('SPREAD_AIRGRAV', 'rate')
+    vs = _vz_profile(o19, L)
+    ev, ws = _vz_events(o19[0], [v * r for v in vs])
+    _units(t7, 19)[0]['skillInfoObjectList'] = ev
+    log.append('SPREAD_AIRGRAV スプレッドパンチ turn 7（空中の突進 %dF）: 縦の移動 計 %.1f px -> %d px（x%s、縦速度 %s）' % (
+        L, sum(vs), sum(ws), r, ' '.join('F%d-%d:%d' % (o['startFrame'], o['endFrame'], o['int5']) for o in ev)))
+    return si
+
+
+def _append_fall(w, s, ph, tb, tag, src_name, src_turn, gscale, move, stop):
+    """跳ね返りのターン tb（ターン末で技終了）の後に落下のターンを足す（SPREAD_FALL・SSK_FALL 共通）。
+    縦速度は src（src_name の turn src_turn の落下）を、跳ね返りの終わりの縦速度と同じところから続ける。gscale > 1 なら
+    src の速度の変わり方を gscale 倍速で読む（= 重力 x gscale）。stop(apex, z) が真になったフレームでターンを終えて技終了。
+    着地していたら（F0 から）技終了。絵は跳ね返りの最後の絵のまま、横は跳ね返りの終わりの速度のまま、レバーの移動は move %（slot 24）。
+    戻り値 (新ターン番号, 長さ, 説明)。"""
+    t4 = ph[tb]
+    e4 = _end_jump(t4)
+    assert e4['bsdxInfoCollectionList2'][0]['typeList'] == [0, 2] and not _objs(t4, 41), '%s: turn %d does not end the skill' % (tag, tb)
+    g4 = sorted(_objs(t4, 21), key=lambda o: o['startFrame'])
+    assert g4 and g4[0]['startFrame'] == 0 and not g4[0]['int5'], '%s: turn %d gravity is not 0' % (tag, tb)
+    L4 = e4['startFrame'] + 1
+    v4 = _vz_profile(_objs(t4, 19), L4)
+    z, zs = 0.0, []
+    for v in v4:
+        z += v; zs.append(z)
+    apex, z_end = max(zs), zs[-1]
+    _, m = _skill(w, src_name)
+    src = m['phasesInfo'][src_turn]
+    assert {u['unitQuantity'] for u in src['skillUnitCollection']} >= {0, 18, 19, 21, 71}, '%s: source turn slots' % tag
+    j71 = _objs(src, 71)
+    land = [o for o in j71 if o['bsdxInfoCollectionList1'][0]['typeList'] == [2, 7, 16]]
+    assert len(land) == 1 and land[0]['bsdxInfoCollectionList2'][0]['typeList'] == [0, 2], '%s: source has no 着地 -> 技終了' % tag
+    Ls = _end_jump(src)['startFrame'] + 1
+    vsrc = _vz_profile(_objs(src, 19), Ls)
+    f0 = next(i for i, v in enumerate(vsrc) if v <= v4[-1])       # 跳ね返りの終わりと同じ縦速度のところから
+    vs, z, i = [], z_end, 0
+    while True:
+        x = f0 + i * gscale
+        a = int(x)
+        if a + 1 >= len(vsrc):
+            v = vsrc[-1]
+        else:
+            v = vsrc[a] + (vsrc[a + 1] - vsrc[a]) * (x - a)
+        v = int(round(v))
+        vs.append(v); z += v; i += 1
+        if stop(apex, z):
+            break
+        assert i < 400, '%s: fall never stops' % tag
+    L = len(vs)
+    n = len(ph)
+    t = {'skillUnitCollection': []}
+    keep = {0: None, 18: None, 21: None, 24: None, 30: None}
+    for u in t4['skillUnitCollection']:
+        if u['unitQuantity'] in keep:
+            keep[u['unitQuantity']] = u
+    for q in (0, 18, 21, 24):
+        assert keep[q] is not None, '%s: turn %d has no slot %d' % (tag, tb, q)
+    spr = max(_objs(t4, 0), key=lambda o: o['endFrame'])
+    _put_unit(t, _mk_unit(keep[0], [dict({k: v for k, v in spr.items() if k != 'offset'}, startFrame=0, endFrame=L - 1)]))
+    o18 = max(_objs(t4, 18), key=lambda o: o['endFrame'])
+    vx = o18['int5']
+    _put_unit(t, _mk_unit(keep[18], [dict(int1=o18['int1'], int2=vx, int3=0, int4=0, int5=vx, int6=0, startFrame=0, endFrame=L - 1)]))
+    ev, ws = _vz_events(_objs(src, 19)[0], vs)
+    u19 = copy.deepcopy(_units(src, 19)[0]); u19['skillInfoObjectList'] = ev; u19['skillInfoUnknownList'] = []
+    _put_unit(t, u19)
+    _put_unit(t, _mk_unit(keep[21], [dict(int1=0, int2=0, int3=0, int4=0, int5=0, int6=0, startFrame=0, endFrame=0)]))
+    _put_unit(t, _mk_unit(keep[24], [dict(int1=0, int2=0, int3=0, int4=move, startFrame=0, endFrame=0)]))
+    u30 = keep[30] or next(u for u in src['skillUnitCollection'] if u['unitQuantity'] == 30)
+    _put_unit(t, _mk_unit(u30, [dict(int1=0, int2=0, int3=0, int4=0, startFrame=0, endFrame=0)]))
+    lj = copy.deepcopy(land[0]); lj.update(startFrame=0, endFrame=L - 1, offset=0); _zero_offsets(lj)
+    ej = copy.deepcopy(e4); ej.update(startFrame=L - 1, endFrame=L - 1, offset=0); _zero_offsets(ej)
+    u71 = copy.deepcopy(_units(t4, 71)[0]); u71['skillInfoObjectList'] = [lj, ej]; u71['skillInfoUnknownList'] = []
+    _put_unit(t, u71)
+    ph.append(t)
+    s['phaseQuantity'] = n + 1
+    x_ = copy.deepcopy(s['skillSuffixList'][-1]); x_['int1'] = n; s['skillSuffixList'].append(x_)
+    tgt = copy.deepcopy(_end_jump(ph[1])['bsdxInfoCollectionList2'][0])
+    assert tgt['typeList'] == [0, 1], '%s: turn 1 does not end with a turn jump' % tag
+    tgt['paramList'] = [n]
+    e4['bsdxInfoCollectionList2'] = [tgt]
+    desc = ('turn %d（跳ね返り %dF、頂点 +%.0f px、終わり +%.0f px）の終わり 技終了 -> 新 turn %d（%dF、%s turn %d の F%d- の落下を x%g 速で: '
+            '縦 %s、跳ね返りの始まりから %+.0f px（頂点から %.0f px 下）で技終了、着地していたら F0 から技終了、横 %d px/F、移動補正 %d%%）' % (
+                tb, L4, apex, z_end, n, L, src_name, src_turn, f0, gscale,
+                ' '.join('F%d-%d:%d' % (o['startFrame'], o['endFrame'], o['int5']) for o in ev), z, apex - z, vx, move))
+    return n, L, desc
+
+
+def spread_fall(w, log):
+    """SPREAD_FALL（作者 12/10）: スプレッドパンチの跳ね返り（turn 4、ターン末で技終了）の後に落下のターン（turn 8）を足す。
+    跳ね返りの頂点から drop px 下がったフレームで技終了。EX キャンセルは EXCANCEL の表で全区間。12/11 重力 x gscale（_append_fall）。"""
+    si, s, ph = _spread(w)
+    drop = MT.p('SPREAD_FALL', 'drop')
+    n, L, desc = _append_fall(w, s, ph, 4, 'SPREAD_FALL', MT.p('SPREAD_FALL', 'src'), MT.p('SPREAD_FALL', 'src_turn'),
+                              MT.p('SPREAD_FALL', 'gscale', 1.0), MT.p('SPREAD_FALL', 'move'), lambda apex, z: apex - z >= drop)
+    ex = {t_: (a, b) for t_, a, b in MT.p('EXCANCEL', 'windows', {}).get('スプレッドパンチ', [])}
+    assert not MT.on('EXCANCEL') or ex.get(n) == (0, L - 1), 'SPREAD_FALL: EXCANCEL window for turn %d should be (%d, 0, %d), is %s' % (n, n, L - 1, ex.get(n))
+    log.append('SPREAD_FALL スプレッドパンチ: ' + desc)
+    return si
+
+
+def ssk_fall(w, log):
+    """SSK_FALL（作者 12/11、調査記録 132）: サイドステップキックの命中後の跳ね返り（turn 3、ターン末で技終了）の後に落下のターンを足す。
+    跳ね返りの始まり（命中の高さ）から above px 上まで落ちたら技終了。EX キャンセルは付けない（サーチダッシュキャンセルに派生させるため）。"""
+    si, s = _skill(w, 'サイドステップキック')
+    ph = s['phasesInfo']
+    above = MT.p('SSK_FALL', 'above')
+    n, L, desc = _append_fall(w, s, ph, MT.p('SSK_FALL', 'turn'), 'SSK_FALL', MT.p('SSK_FALL', 'src'), MT.p('SSK_FALL', 'src_turn'),
+                              MT.p('SSK_FALL', 'gscale', 1.0), MT.p('SSK_FALL', 'move'), lambda apex, z: z <= above)
+    ex = {t_ for t_, a, b in MT.p('EXCANCEL', 'windows', {}).get('サイドステップキック', [])}
+    assert not MT.on('EXCANCEL') or not ex & {MT.p('SSK_FALL', 'turn'), n}, 'SSK_FALL: EXCANCEL windows on the bounce / fall %s' % ex
+    log.append('SSK_FALL サイドステップキック: ' + desc)
+    return si
+
+
+def ssk_launch(w, log):
+    """SSK_LAUNCH（作者 12/11、調査記録 132）: サイドステップキックの当たり（turn 1）の のけぞり 地上欄（17）・空中欄（18）を
+    斜め上へ吹き飛ばす形に: 吹き飛び規模 int10（縦の初速 /10 px/F）・重力 int11・のけぞり速度 int8（横 px/F）・減速率 int9（/100 px/F^2）・
+    ﾋｯﾄﾊﾞｯｸ int3（最初）/ int4（のけぞり中）。対象の欄は cols（12/11 夜: 19 = 空中→地上 を追加。自機は蹴りの間 空中なので、地上の敵にはこの欄が使われる。20 ダウン欄は参照のまま）。"""
+    si, s = _skill(w, 'サイドステップキック')
+    hs = [h for h in _objs(s['phasesInfo'][MT.p('SSK_LAUNCH', 'turn')], 41) if h['attackTargetType'] == 1]
+    assert len(hs) == 1, 'SSK_LAUNCH: hits %d' % len(hs)
+    c = _cols(hs[0])
+    keys = ('int10', 'int11', 'int8', 'int9', 'int3', 'int4')
+    ch = []
+    for col in MT.p('SSK_LAUNCH', 'cols'):
+        d = c[col]
+        # 19（空中→地上 = 自機が空中で地上の敵に当てたとき）は int1 1（地上欄と同じ）だが、実行時は参照先へ飛ばず自分の欄の値を読む（NOKESAME、exe 0x618dd0）
+        assert not d.get('int10') and d.get('int1', 0) in ((0,) if col != 19 else (0, 1)), 'SSK_LAUNCH: column %d %s' % (col, d)
+        old = tuple(d.get(k, 0) for k in keys)
+        for k in keys:
+            d[k] = MT.p('SSK_LAUNCH', k)
+        ch.append('欄%d 規模/重力/横/減速/ﾋｯﾄﾊﾞｯｸ %s -> %s' % (col, old, tuple(d[k] for k in keys)))
+    v, g = MT.p('SSK_LAUNCH', 'int10') / 10, 50 * MT.p('SSK_LAUNCH', 'int11') / 20000
+    log.append('SSK_LAUNCH サイドステップキック: %s（縦 %.1f px/F・横 %d px/F = 約 %.0f°、頂点 約 %.0f px）' % (
+        '、'.join(ch), v, MT.p('SSK_LAUNCH', 'int8'), __import__('math').degrees(__import__('math').atan2(v, MT.p('SSK_LAUNCH', 'int8'))), v * v / (2 * g)))
+    return si
+
+
+ORDER = [('FLOORH_KEEP', floorh_keep), ('ARMOR_CONT', armor_cont), ('IF_RECT', if_rect), ('T150_VOLLEYS', t150_volleys), ('GF_SIZE', gf_size), ('GF_PUSH', gf_push), ('DRILL_FACE', drill_face), ('TKO_TUNE', tko_tune), ('TKO_DOWNLIFT', tko_downlift), ('TKO_STAGE', tko_stage), ('GEKKA_LAUNCH', gekka_launch),
          ('GS_RECOIL', gs_recoil), ('GS_INTERVAL', gs_interval), ('GS_GRAVITY', gs_gravity), ('SEIRYU_VINERTIA', seiryu_vinertia), ('SEIRYU_NOKEVZ', seiryu_nokevz),
-         ('SW_INERTIA', sw_inertia), ('SW_ARMOR', sw_armor), ('SW_LAUNCH', sw_launch), ('SW_WIREFLOAT', sw_wirefloat), ('SW_AIRLIFT', sw_airlift), ('SW_NOKEVZ', sw_nokevz),
-         ('SG_AIRGRAV', sg_airgrav), ('BU_FALL', bu_fall), ('JK_FALL', jk_fall), ('GALAXY_AIRRISE', galaxy_airrise), ('GALAXY_RELEASE', galaxy_release), ('GALAXY_DIVESPEED', galaxy_divespeed), ('GALAXY_RISE', galaxy_rise), ('DSABER_LAUNCH', dsaber_launch), ('DSABER_AIRGRAV', dsaber_airgrav), ('GRENADE_KOU', grenade_kou),
-         ('BULLET_NOCANCEL', bullet_nocancel), ('ANTIBULLET_POWER', antibullet_power), ('PHOTON_NOWALL', photon_nowall), ('STUNROD_DOT', stunrod_dot), ('SAT_HOLD', sat_hold), ('SAT_RIDE', sat_ride), ('SAT_AIM', sat_aim), ('IF_STAGE', if_stage), ('ND_SPEED', nd_speed), ('HAMMER_NOTIMEOUT', hammer_notimeout), ('SHIELD_INERTIA', shield_inertia), ('SINK_MOD', sink_mod), ('GEKKA_CAMERA', gekka_camera), ('SLIDE_AIRFALL', slide_airfall), ('MSWEEPER_AIR', msweeper_air), ('MSWEEPER_CANCEL', msweeper_cancel), ('MEGAMINE_HOLD', megamine_hold), ('SPREAD_KOU', spread_kou), ('SPREAD_SELF', spread_self), ('GBIT_ORBIT', gbit_orbit), ('BIT_ALTTRACK', bit_alttrack), ('GBIT_AIRGRAV', gbit_airgrav), ('GBIT_AIRPUSH', gbit_airpush), ('CB_HITBACK', cb_hitback), ('CB_STOP', cb_stop), ('EXCANCEL', ex_cancel),   # EXCANCEL はターン番号で指定する項目の最後
-         ('GROUND_ARMOR', lambda w, log: GA.ground_armor(w, log, MT.p('GROUND_ARMOR', 'skills'), SELF_WAZ))]   # EXCANCEL の後（turn 0 を当てた後の形で写す）
+         ('SW_INERTIA', sw_inertia), ('SW_ARMOR', sw_armor), ('SW_LAUNCH', sw_launch), ('SW_WIREFLOAT', sw_wirefloat), ('SW_AIRLIFT', sw_airlift), ('SW_NOKEVZ', sw_nokevz), ('SW_SDHALF', sw_sdhalf),
+         ('SG_AIRGRAV', sg_airgrav), ('BU_FALL', bu_fall), ('JK_FALL', jk_fall), ('GALAXY_AIRRISE', galaxy_airrise), ('GALAXY_RELEASE', galaxy_release), ('GALAXY_DIVESPEED', galaxy_divespeed), ('GALAXY_RISE', galaxy_rise), ('GALAXY_NOAUTO', galaxy_noauto), ('DSABER_LAUNCH', dsaber_launch), ('DSABER_AIRGRAV', dsaber_airgrav), ('GRENADE_KOU', grenade_kou),
+         ('BULLET_NOCANCEL', bullet_nocancel), ('ANTIBULLET_POWER', antibullet_power), ('PHOTON_NOWALL', photon_nowall), ('PHOTON_INAREA', photon_inarea), ('STUNROD_DOT', stunrod_dot), ('SAT_HOLD', sat_hold), ('SAT_RIDE', sat_ride), ('SAT_AIM', sat_aim), ('SAT_NOPUSH', sat_nopush), ('SAT_DOWNPIERCE', sat_downpierce), ('IF_STAGE', if_stage), ('ND_SPEED', nd_speed), ('HAMMER_NOTIMEOUT', hammer_notimeout), ('HAMMER_AIRCHARGE', hammer_aircharge), ('HAMMER_FALLKEEP', hammer_fallkeep), ('BU_FALLKEEP', bu_fallkeep), ('SHIELD_INERTIA', shield_inertia), ('SINK_MOD', sink_mod), ('GEKKA_CAMERA', gekka_camera), ('SLIDE_AIRFALL', slide_airfall), ('MSWEEPER_AIR', msweeper_air), ('MSWEEPER_CANCEL', msweeper_cancel), ('MEGAMINE_HOLD', megamine_hold), ('SPREAD_KOU', spread_kou), ('SPREAD_SELF', spread_self), ('GBIT_ORBIT', gbit_orbit), ('BIT_ALTTRACK', bit_alttrack), ('BIT_NOBODY', bit_nobody), ('GBIT_AIRGRAV', gbit_airgrav), ('GBIT_AIRPUSH', gbit_airpush), ('GBIT_RANGE', gbit_range), ('EPX_GAUGE', epx_gauge), ('EPX_MOVE', epx_move), ('SW_MOVE', sw_move), ('HM_LIFT', hm_lift), ('HM_ALTTRACK', hm_alttrack), ('FLAME_RECT', flame_rect), ('LL_FACE', ll_face), ('MOD_DESC', mod_desc), ('GF_HOLD', gf_hold), ('GF_BLAST', gf_blast), ('GF_ARMOR', gf_armor), ('GF_NOINERTIA', gf_noinertia), ('RF_LONGHIT', rf_longhit), ('BK_AIREND', bk_airend), ('CB_HITBACK', cb_hitback), ('CB_STOP', cb_stop), ('IF_ACTIVE', if_active), ('FC_ARMOR_UP', fc_armor_up), ('EXCAL_ARMOR', excal_armor), ('MINE_LIFT', mine_lift), ('BU_LAUNCH2', bu_launch2), ('BU_SELFSTOP', bu_selfstop), ('BU_HOLD', bu_hold), ('AT_FALLDELAY', at_falldelay), ('SEIRYU_SDKEEP', seiryu_sdkeep), ('SEIRYU_MOVEKEEP', seiryu_movekeep), ('SPREAD_AIRGRAV', spread_airgrav), ('SPREAD_FALL', spread_fall), ('FALL_HIT', fall_hit), ('DD_NOTIMER', dd_notimer), ('SSK_LAUNCH', ssk_launch), ('SSK_FALL', ssk_fall), ('EXCANCEL', ex_cancel),   # EXCANCEL はターン番号で指定する項目の最後
+         ('GROUND_ARMOR', lambda w, log: GA.ground_armor(w, log, MT.p('GROUND_ARMOR', 'skills'), SELF_WAZ)),
+         ('MK_ALTTRACK', mk_alttrack)]   # GROUND_ARMOR の後（空中版の突進だけに付ける）   # EXCANCEL の後（turn 0 を当てた後の形で写す）
 _known = {t['id'] for t in MT.TWEAKS if t['kind'] == '挙動'}
 assert _known == {k for k, _ in ORDER}, 'modified_tweaks 挙動 items without an implementation (or vice versa): %s' % (
     _known ^ {k for k, _ in ORDER})

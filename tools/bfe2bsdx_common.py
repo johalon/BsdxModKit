@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Shared helpers for the BFE (BALDR FORCE EXE) -> BSDX port tools (bfe2bsdx_spm.py, bfe2bsdx_waz.py,
-mods/phase3b_tooru/build_phase3b.py). Java side = NeXAS_DX PortTool (b2j / j2b with re-parse check) run from a
-private class snapshot (work/tooru_port/nexas_snap) so that concurrent rebuilds of tools/nexas_build do not interfere."""
+mods/mechs/<機体>/build.py). Java side = NeXAS_DX PortTool (b2j / j2b with re-parse check) run from a
+private class snapshot (work/nexas_snap) so that concurrent rebuilds of tools/nexas_build do not interfere."""
 import json, os, subprocess, collections, struct
 
 # P = この作業ツリーの根（tools/ の 1 つ上）。クラウドでは /path/to/workspace、PC では <PROJECT>/_ws/proj（ビルド用の写し）。
@@ -9,7 +9,7 @@ import json, os, subprocess, collections, struct
 P = (os.environ.get('BSDX_PROJ') or os.path.dirname(os.path.dirname(os.path.abspath(__file__)))).replace('\\', '/')
 EXT = (os.environ.get('BSDX_EXT') or os.path.dirname(P) + '/ext').replace('\\', '/')
 T = P + '/tools'
-SNAP = os.environ.get('BFE2BSDX_SNAP', P + '/work/tooru_port/nexas_snap')
+SNAP = os.environ.get('BFE2BSDX_SNAP', P + '/work/nexas_snap')
 L = '/opt/gradle-8.14.3/lib' if os.path.isfile('/opt/gradle-8.14.3/lib/jackson-core-2.16.1.jar') else T + '/libs'   # jars also copied to tools/libs (handoff 2026-10-28)
 CP = os.pathsep.join([SNAP + '/harness', SNAP + '/testclasses', SNAP + '/classes', T + '/libs/hutool-core-json-5.8.17-src-build.jar',
                L + '/jackson-databind-2.16.1.jar', L + '/jackson-core-2.16.1.jar', L + '/jackson-annotations-2.16.1.jar',
@@ -28,7 +28,7 @@ BASIC = {
     17: [35], 18: [36], 19: [37], 20: [38], 21: [39], 22: [40], 23: [41], 24: [42], 25: [43], 26: [44], 27: [45], 28: [46],
     29: [11], 30: [12], 31: [13],
     32: [26], 33: [27], 34: [28, 29, 30, 31, 32, 33, 34],
-    35: [0], 36: [1], 37: [0, 1], 38: [0, 3], 39: [2], 40: [26],
+    35: [0], 36: [1], 37: [0, 1], 38: [0, 1], 39: [2], 40: [26],   # 38 was [0, 3] until 12/12: slot 3 is an upside-down spin, shown in ground flinches (CMotionNokezori 0x62dfa0 uses 37/38 pattern 1) -> 調査記録 140
     41: [4], 42: [50], 43: [5], 44: [4], 45: [50], 46: [5], 47: [2],
 }
 BASIC_ANIM_SLOT = {59: 26}               # Kou 浮遊 (anim 59, used by ブーストダッシュ硬直) -> BFE air slot 26 (anim = SKILL_BASE + 26)

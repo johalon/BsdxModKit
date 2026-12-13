@@ -1,6 +1,8 @@
 # 03 変換器 bfe2bsdx_* の構造と、変換規則の直し方
 
-対象: BFE の透（TOORU）を DiveX の自機にする変換器一式（`tools/bfe2bsdx_*.py` ほか）と、そのビルド `mods/phase3b_tooru/build_phase3b.py`。
+> **2026-11-27 構成変更**: waz110 版は廃止、普段のビルドは開発パック（`out/dev`）だけ、パスは `mods/mechs/<機体>`・`work/<機体>`・`out/`。旧パスの読み替えは 02 §13。下の過去の例（sha・ログ）は当時のまま。
+
+対象: BFE の透（TOORU）を DiveX の自機にする変換器一式（`tools/bfe2bsdx_*.py` ほか）と、そのビルド `mods/mechs/tooru/build.py`。
 読み手: 変換規則を直す・足す人（開発者）。規則タグの網羅的な一覧は `docs/porting/04_conversion_rules_catalog.md`（別担当）。ここは仕組みと代表例だけを扱う。
 基準: ワークスペースの写し（2026-11-16 朝）のコード。行番号は「この写しでの目安」で、ずれることがある。関数名で探すこと。
 
@@ -11,7 +13,7 @@
 * 変換の本体は `tools/bfe2bsdx_waz.py` の `Converter.convert()`（1 技 = 1 回の呼び出し）。**BFE のフェーズ 1 つを DiveX のターン 1 つ**にし、フェーズ内のイベント・速度・ジャンプ・ヒット・発射・変化先を、DiveX のスロット（slot 0 スプライト … slot 71 変更処理）のイベントに書き直す（`bfe2bsdx_waz.py` 冒頭 docstring、`調査記録 09 §3`）。
 * **甲（kou）の同名技がテンプレート**。BFE に対応が無い・意味が分からない部分だけを甲から写す（`_boiler()`、`BOILER` 定数）。ヒットは甲のヒットを複製して BFE の値で上書きする（`_set_hit()`）。
 * 弾・エフェクト・レーザーは `bfe2bsdx_tama.Fx` が「技が実際に撃つものだけ」を変換し、共通 waz（Tama04 / Tama02 / Laser）の末尾に足す（`調査記録 09 §0`）。
-* 規則は **`rep.add('タグ', メッセージ)`** で記録され、`tools/provenance.py` の `KIND_CAT` が R/E/V/T/X/M に分類して `調査記録 15` を自動生成する。全件は `work/tooru_port/report.txt`。
+* 規則は **`rep.add('タグ', メッセージ)`** で記録され、`tools/provenance.py` の `KIND_CAT` が R/E/V/T/X/M に分類して `調査記録 15` を自動生成する。全件は `work/tooru/report.txt`。
 * 直すときの原則: **武装名で分岐しない／原作 exe とバニラ実例の両方を根拠に／原作に無いフレーム・ターンを足さない／機械的変換を優先**（`制作記録`「変換の方針」、`制作記録 §2`）。原作再現版で再現できないものは、ワークアラウンド（監修つき）か、改善版（`tools/modified_tweaks.py`）へ回す（`調査記録 60` 冒頭、`制作記録 11/15 夜`）。
 
 ---
@@ -31,14 +33,14 @@ BFE 側（<BFE> の pac → tools/bfepac.py で展開済みのものを work/ �
                                                                                             v
 DiveX 側のバニラ（work/extracted の Kou.waz / Kou.mek / 共通 waz / grp）──PortTool b2j──> JSON
                                                                                             v
-                         mods/phase3b_tooru/build_phase3b.py（A〜I2 の節）
+                         mods/mechs/tooru/build.py（A〜I2 の節）
                                                                                             v
   Tooru.waz / Tooru.mek / tooru.spm / tooru_eft.spm / Tama02・Tama04・Laser.waz（末尾追加）/ grp / dat / ogg
       ──PortTool j2b（再パース一致を確認）──> files/ ──nexaspac.py create──> Update3.pac（原作再現版）
       └─ 同じ JSON の写しに balance / modified_behavior を当てて ──> modified/Update3.pac（改善版）
 ```
 
-出どころ: `build_phase3b.py` 冒頭の定数（`BFE_SPR`・`BFE_WAZ`・`BFE_TAMA`・`BFE_SE`・`BFE_EQUIP`・`BFE_EFFECT`）、`bfe2bsdx_spm.py` / `bfe2bsdx_eft.py` / `bfe2bsdx_effmap.py` の docstring。
+出どころ: `tooru/build.py` 冒頭の定数（`BFE_SPR`・`BFE_WAZ`・`BFE_TAMA`・`BFE_SE`・`BFE_EQUIP`・`BFE_EFFECT`）、`bfe2bsdx_spm.py` / `bfe2bsdx_eft.py` / `bfe2bsdx_effmap.py` の docstring。
 
 ### 1.2 BFE から読むもの（入力）
 | BFE のデータ | 読むモジュール | 何に使うか |
@@ -76,7 +78,7 @@ waz.json の形（NeXAS_DX の JSON）: `skillList[技] → phasesInfo[ターン
 * 方針の現在形: 「BFE から変換不可能な値だけテンプレに残し、他は全て透から」（ユーザー 11/11、`調査記録 40`）。甲のまま残している値とその理由は `調査記録 40` の表。
 
 ### 1.5 NeXAS_DX（Java）を使う箇所
-* 呼び出しは `bfe2bsdx_common.porttool(*jobs)` だけ。`java ... PortTool`（`tools/harness/PortTool.java`）に `b2j`（バイナリ → JSON）/ `j2b`（JSON → バイナリ。生成後に再パース・再生成がバイト一致することを確認）を渡す。クラスは `work/tooru_port/nexas_snap` のスナップショットから読む（並行ビルドの干渉よけ。`bfe2bsdx_common.py` docstring）。
+* 呼び出しは `bfe2bsdx_common.porttool(*jobs)` だけ。`java ... PortTool`（`tools/harness/PortTool.java`）に `b2j`（バイナリ → JSON）/ `j2b`（JSON → バイナリ。生成後に再パース・再生成がバイト一致することを確認）を渡す。クラスは `work/nexas_snap` のスナップショットから読む（並行ビルドの干渉よけ。`bfe2bsdx_common.py` docstring）。
 * build での使いどころ: A 節（バニラの grp・共通 waz・Kou.waz/mek・SelectMekaMenuMeka.spm を JSON に）、C 節（`bfe2bsdx_basic.jobs()` で村正・ノイ）、G 節（生成 → 再パースして `norm()` 比較、共通 waz はバニラのバイト列が先頭にそのまま残ることも確認）、I2 節（改善版も同じ確認）。
 * `VAN = work/nexas_rt/json`（バニラ全体の JSON、RoundTrip の出力）は mek_check と spm の参照に使う。
 
@@ -84,7 +86,7 @@ waz.json の形（NeXAS_DX の JSON）: `skillList[技] → phasesInfo[ターン
 
 ## 2. モジュールの地図
 
-### 2.1 build_phase3b.py の節と呼び出し関係
+### 2.1 tooru/build.py の節と呼び出し関係
 | 節 | やること | 呼ぶもの |
 |---|---|---|
 | A | バニラを JSON に（`assert` で登録表の件数を確認） | `porttool` |
@@ -104,8 +106,8 @@ waz.json の形（NeXAS_DX の JSON）: `skillList[技] → phasesInfo[ターン
 | I2 | 改善版: ダメージ系 → 挙動系の調整、変わってよいキー以外が同じことを `assert` | `bfe2bsdx_balance.apply()`、`bfe2bsdx_modified_behavior.apply(bgen, self_waz=, bullet_waz=, spm_file=, eft_file=, eft_slot=)`、`modified_tweaks` |
 | 末尾 | `weapons.json`・`weapons_table.md`・`調査記録 15`・`調査記録 15b`・`調査記録 15c`・`report.txt` | `provenance.write()`、`Report.dump()` |
 
-* 実行: `python tools/build_packs.py`（同期 → 通常と `--waz110` を 2 回ずつビルド → sha256 照合 → 配置。02 §3）。単発なら `python mods/phase3b_tooru/build_phase3b.py [--waz110]`。
-* 並行作業のときの `work/tooru_port/BUILD.lock` は build_packs.py が確認して置く（30 分以内のロックがあれば止まる）。build_phase3b.py 自身は見ない。
+* 実行: `python tools/build_packs.py`（同期 → 機体を順に 1 回ずつビルド → 開発パックを配置。02 §3）。単発なら `python mods/mechs/tooru/build.py`。
+* 並行作業のときの `work/BUILD.lock` は build_packs.py が確認して置く（30 分以内のロックがあれば止まる）。tooru/build.py 自身は見ない。
 
 ### 2.2 各モジュールの役割
 | ファイル | 役割 | 入力 → 出力 | 主な入口 |
@@ -114,7 +116,7 @@ waz.json の形（NeXAS_DX の JSON）: `skillList[技] → phasesInfo[ターン
 | `bfe2bsdx_tama.py` | 弾・エフェクト・ラインの**登録簿**（必要になったら変換して共通 waz に割り当て、番号を返す）。バニラの見本の収集 | Tama 番号 / エフェクト番号 → (ファイル, 技番号) | `Fx.tama_target()`、`effect_target()`、`line_chain()`、`phase_bullet()`、`tail_bullet()`、`hit_cancel()`、`hitlock_exempt()` |
 | `bfe2bsdx_line.py` | レーザー・ワイヤー（線分の連鎖）→ DiveX のライン。甲の同名武装のライン一式を複製して BFE の絵・本数・伸び・拡大・ヒットを入れる | BFE 根元 Tama ＋ 甲の Laser 鎖 → Laser.waz の新しい鎖 | `LineBuilder.build()`、`_root/_parent/_child/_tip()`、`_hits()`、`stops_at_hit()`（PIERCE） |
 | `bfe2bsdx_common.py` | PortTool 呼び出し、JSON 入出力、`Report`（規則の記録）。**BFE 機に共通の定数**: `SKILL_BASE`、`SHARED_WAZ`、`BULLET_FILE/EFFECT_FILE/LASER_FILE`（4/2/6）、基本モーション表 `BASIC`、`BASIC_ANIM_SLOT`（11/16 から。spm・waz はここから import） | — | `porttool()`、`Report.add/mark/since/dump` |
-| `mods/phase3b_tooru/mech_config.py` | **透の機体設定**（ID・スロット・名前・パス・`TEMPLATE`・`SKILLS`・mek 基本値・`HITLOCK_KEEP`・G1 の技名・`SINK_SKILLS`・`COMBO_V3_MODULE`・`LABEL` など）。build だけが読む。変換器は機体の値を引数で受け取り、透の技名を持たない（09 §2.0） | — | — |
+| `mods/mechs/tooru/mech_config.py` | **透の機体設定**（ID・スロット・名前・パス・`TEMPLATE`・`SKILLS`・mek 基本値・`HITLOCK_KEEP`・G1 の技名・`SINK_SKILLS`・`COMBO_V3_MODULE`・`LABEL` など）。build だけが読む。変換器は機体の値を引数で受け取り、透の技名を持たない（09 §2.0） | — | — |
 | `bfe2bsdx_spm.py` | 機体 SPR → spm。ページ = SPR フレーム、判定スロット → hitFlag ビット、合成の焼き込み | SPR JSON ＋ PNG → spm JSON ＋ PNG | `convert()`、`blend_of()`、`true_layout()` |
 | `bfe2bsdx_eft.py` / `bfe2bsdx_effspr.py` / `bfe2bsdx_effmap.py` | Effect.spr のパース、使うアニメだけの spm、エフェクト番号 → アニメ表 | — | `build_effect_spm()`、`upright_anims()`、`parse()`、`load()` |
 | `bfe2bsdx_basic.py` | 基本性能（ダッシュ速度・SD/BD 技の差し替え、BFE 外の手入力 M） | — | `apply_waz()`、`apply_mek()`、`add_sd_extras()` |
@@ -265,25 +267,25 @@ waz.json の形（NeXAS_DX の JSON）: `skillList[技] → phasesInfo[ターン
   5. on=False で前のパックの sha256 が再現することを確かめると安全（`制作記録 11/15 12:50` の BULLET_NOCANCEL）。
 
 ### 5.4 規則を直す・足す手順（チェックリスト）
-1. **症状を原作と比べる**: ユーザーの動画・指摘から、どの技のどのフェーズかを特定（`waz_summary.py Tooru --json-dir work/tooru_port/view --skill N` でタイムラインを見る。`調査記録 09 §6`）。
+1. **症状を原作と比べる**: ユーザーの動画・指摘から、どの技のどのフェーズかを特定（`waz_summary.py Tooru --json-dir work/tooru/view --skill N` でタイムラインを見る。`調査記録 09 §6`）。
 2. **原作の処理を exe で確かめる**: BaldrForce.exe のどの関数がその値をどう使うか（アドレスを控える）。BFE データの値は named JSON で見る。
 3. **DiveX の処理とバニラの実例を確かめる**: BaldrSky.exe の該当処理と、同じ挙動のバニラ技（甲が多い）の書き方。どちらかが欠けたら「推定」と明記する。
 4. **規則として書く**: 技名ではなく BFE の値・フラグを条件にする。影響範囲が広すぎないか、同じ条件に当たる他の技を先に洗い出す。
-5. **記録**: `rep.add('新タグ', …)`、`provenance.KIND_CAT` に分類、コメント（§4.2 の書式）、`work/tooru_port/制作記録` に 1 行（日時・タグ・ファイルと関数・パックの sha256）、notes に節、`制作記録` に 1 行。
-6. **ビルド 2 回**（原作再現版と `--waz110`、改善版は同じビルドで出る）して sha256 が一致すること（決定的）。
+5. **記録**: `rep.add('新タグ', …)`、`provenance.KIND_CAT` に分類、コメント（§4.2 の書式）、`work/制作記録` に 1 行（日時・タグ・ファイルと関数・パックの sha256）、notes に節、`制作記録` に 1 行。
+6. **ビルド 2 回**（`python tools/build_packs.py --verify`。原作再現版と改善版は同じビルドで出る）して sha256 が一致すること（決定的）。
 7. **差分を確かめる**（§5.5）。意図した技以外が変わっていないか。
 8. 実機確認を 制作記録 で依頼（動画は挙動を見たいときだけ、`制作記録`「撮影依頼のルール」）。
 
 ### 5.5 変更後に確かめること
-* **build が自動で止めるもの**（通ればよい）: 12 ファイルの再パース一致、共通 waz のバニラ部分のバイト一致、spm 参照・WazaSelect の範囲、`mek_check`（違反 0）と `--full --spm`（バニラ基準外 0）、pac の展開一致、改善版の「変わってよいキー以外は同じ」（`build_phase3b.py` H・I・I2 節）。
+* **build が自動で止めるもの**（通ればよい）: 12 ファイルの再パース一致、共通 waz のバニラ部分のバイト一致、spm 参照・WazaSelect の範囲、`mek_check`（違反 0）と `--full --spm`（バニラ基準外 0）、pac の展開一致、改善版の「変わってよいキー以外は同じ」（`tooru/build.py` H・I・I2 節）。
 * **全武装の前後差分**: 専用スクリプトはこの写しに無い。notes では「offset を除く JSON 比較」で前後を比べている（`調査記録 24`・`調査記録 25` の「影響」節）。やり方:
-  * build は開始時に `work/tooru_port/check` を消して作り直す（build L85）。**変更前に `work/tooru_port/check/`（と `check_modified/`）を別名で写しておく**。
+  * build は開始時に `work/tooru/check` を消して作り直す（build L85）。**変更前に `work/tooru/check/`（と `check_modified/`）を別名で写しておく**。
   * 前後の `check/waz/*.json` を `bfe2bsdx_common.norm()`（offset 等を除く）で技ごとに比べ、変わった技・ターン・スロットを表にする。`tools/waz_struct_diff.py a.json b.json --align name` はスロット単位の差を集計できる（本来は BHE 移植比較用。docstring）。
   * 改善版の前版は `work/behavior_mod_20261110/prev_modified_*` のように残している例がある（`制作記録 11/10 夜`）。
-* **report.txt**（`work/tooru_port/report.txt`）: タグごとの件数と全メッセージ。新しいタグの件数が想定どおりか、既存タグの件数が意図せず増減していないかを見る。
+* **report.txt**（`work/tooru/report.txt`）: タグごとの件数と全メッセージ。新しいタグの件数が想定どおりか、既存タグの件数が意図せず増減していないかを見る。
 * **出どころ表**（`調査記録 15`）: 武装ごとの R/E/V/T/X/M の件数と内訳。T（テンプレのまま）や X が増えていないか。§4.3 の落とし穴（未登録タグは R、ラインは V、build 後処理は出ない）に注意。
 * **攻撃回数**: `python3 tools/attack_count_check.py [--dx DIR] [--out FILE]`（BFE のフェーズ遷移と DiveX の slot 71 を両方シミュレートしてヒット数・発射数を比べる。機体は「当たる」前提、弾は「当たらない」前提。`調査記録 25 §3`）。ループ・遷移・発射間隔を触ったら必ず回す。差が残る既知のもの（ワイヤーの先端、NODMG、上限 64 など）は `調査記録 25 §3` の表。
-* **武装表**: `work/tooru_port/weapons_table.md`（状態: 変換 / 変換（推定あり）/ 近似）、`python tools/weapon_table.py`（威力・補正・属性・早期廃熱・EX キャンセル）。
+* **武装表**: `work/tooru/weapons_table.md`（状態: 変換 / 変換（推定あり）/ 近似）、`python tools/weapon_table.py`（威力・補正・属性・早期廃熱・EX キャンセル）。
 * **目視**: `bfe2bsdx_render_skill.py`（技のスプライト列と判定・生成の時刻）、`bfe2bsdx_render_line.py`（ライン）、`bfe2bsdx_render.py`（spm ページ）。
 
 ---
@@ -323,7 +325,7 @@ waz.json の形（NeXAS_DX の JSON）: `skillList[技] → phasesInfo[ターン
 * `bfe2bsdx_waz.py` 冒頭の docstring は全武装版の初期のまま。旧: 「吹き飛び規模 = launch*20」「威力 = BFE/4, 最低 = /4」→ 現: LAUNCH（40H/T・3200H/T²）、最低値 ×3/8（MINDMG）。docstring ではなく各規則のコメントを読む。
 * `調査記録 15 §3` の規則表も一部古い。旧: 吹き飛び 2·L²（上限 150）、初撃コンボ補正 ÷10 → 現: LAUNCH の式、COMBOCLS（射撃・FC）/ COMBOV3（格闘・武器の通常技）。`調査記録 15` は「phase の最後にだけ更新」の決まり（`制作記録`）なので、現状はコードと `調査記録 38` 以降を見る。
 * `調査記録 09 §3` の「速度 1:1」「ジャンプ 4·x0…」も旧規則（M 10-28 で /2、VERT で BFE の縦の軌跡）。
-* 写しの `work/tooru_port/report.txt` は古い（BHOLDANY・STICKTARGET の節が無いが、出どころ表には有る）。work/ のレポートはビルドし直して見る。
+* 写しの `work/tooru/report.txt` は古い（BHOLDANY・STICKTARGET の節が無いが、出どころ表には有る）。work/ のレポートはビルドし直して見る。
 * `KIND_CAT` に無いタグは R として数えられる（§4.3）。
 * `Lib.conds` の条件の見本は「NOT（int2）付きを避けて肯定形を取る」ように直してある（甲の最初の「着地していたら」が否定形で、全部の着地条件が反転した事故。`Lib.__init__` のコメント、`調査記録 14 §W0`）。条件を新しく使うときは `neg` を明示する。
 * 弾の変換は `Fx` のキャッシュ（`tcache` / `pcache` / `lcache`）で 1 度だけ。**最初に撃った技の文脈で変換される**（例: 打撃の弾を射撃技が先に撃つと、キャンセルフラグ 0 のまま。APPROX「were converted before」）。
@@ -337,5 +339,5 @@ waz.json の形（NeXAS_DX の JSON）: `skillList[技] → phasesInfo[ターン
 * 方針: `制作記録`（大目的・変換の方針）、`制作記録 §2`（武装名で分岐しない、改善版は modified_tweaks に登録）、`調査記録 60` 冒頭（原作再現版のワークアラウンドの扱い）、`調査記録 40`（甲テンプレの残し方）。
 * 仕組み: `調査記録 09`（全体・§3 規則・§8 弾・§10 ライン）、`調査記録 15`（出どころの分類）、`docs/formats/05_waz_field_dictionary.md`（DiveX のスロット）、`調査記録 07`（BFE exe）。
 * 規則の実例: `調査記録 20`（HITCANCEL、全武装の前後表）、`調査記録 25`（LOOPPOS と `attack_count_check.py`）、`調査記録 30`（TOUCHCARRY・SDKEEP）、`調査記録 57`〜`61`（FIRELOCK・NOKECHAIN・BHOLDANY・STICKTARGET・FOLLOWCUT・TIPTOUCH・TIPDETACH）。
-* 変更ログ: `work/tooru_port/制作記録`（1 行ずつ）、`制作記録`（末尾が最新）。
+* 変更ログ: `work/制作記録`（1 行ずつ）、`制作記録`（末尾が最新）。
 * 規則タグの一覧: `docs/porting/04_conversion_rules_catalog.md`。

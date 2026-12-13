@@ -5,10 +5,9 @@ ALL weapons (user decision 2026-10-23): the 63 normal weapons at Lv3, the 21 sup
 bullets/explosions -> converted bullet skills (shared Tama04), BFE effects -> effect skills (shared Tama02), all
 needed BFE SE -> ogg (SeGroup category 37 after the vanilla items).
 
-Usage: python tools/build_packs.py   (4 パックをビルド・照合・配置。単発なら python mods/phase3b_tooru/build_phase3b.py [--waz110])
-  --waz110 -> variantB_waz110/: TOORU at WazaGroup 110 without the placeholder entry (fallback if [110]=empty crashes)
-Output: mods/phase3b_tooru/files/ + Update3.pac (原作再現) and modified/files/ + modified/Update3.pac (改善版: 最低値と
-  技終了時のみ, tools/bfe2bsdx_balance.py) ; intermediate + report: work/tooru_port/
+Usage: python tools/build_packs.py   (開発パックをビルド・配置。単発なら python mods/mechs/tooru/build.py)
+Output: <OUT_DIR>/files/ + Update3.pac (原作再現 = 移植版) and <OUT_DIR>/modified/files/ + modified/Update3.pac (改善版) ;
+  intermediate + report: <WORK_DIR>/  (OUT_DIR / WORK_DIR は mech_config.py。透 = out/tooru・work/tooru)
 Built on VANILLA data only (work/extracted, Update wins) - independent of the Tsukuyomi pack (phase 3A). Registry
 slots chosen so both packs merge (mods/phase3c_merged): SpriteGroup 135 (effects) + 136 (mech), WazaGroup 111
 (110 = placeholder for Tsukuyomi), SE appended to SeGroup category 37 (Tsukuyomi uses category 11), shared waz
@@ -18,24 +17,25 @@ bfe2bsdx_eft.py + bfe2bsdx_effspr.py + bfe2bsdx_effmap.py (Effect.spr -> spm, ef
 Decisions / approximations: notes/09_tooru_port.md
 """
 import os, sys, copy, json, shutil, subprocess, unicodedata, collections, filecmp
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), 'tools'))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))), 'tools'))
 import bsdx_dat
 from bfe2bsdx_common import P, T, EXT, VAN, porttool, jload, jsave, walk, glist, norm, Report
 from bfe2bsdx_common import SHARED_WAZ, BULLET_FILE, EFFECT_FILE, LASER_FILE, BASIC_ANIM_SLOT   # BFE-wide conventions
 import bfe2bsdx_spm, bfe2bsdx_waz, bfe2bsdx_eft, bfe2bsdx_effspr, bfe2bsdx_tama
 from bfe2bsdx_waz import Lib, Converter, SeMap, remap_template_sprites, i32list, SKILL_BASE, effect_target
 
-import mech_config as C       # 機体ごとの値（ID・スロット・名前・技の対応表・mek 基本値など）は mods/phase3b_tooru/mech_config.py
+import mech_config as C       # 機体ごとの値（ID・スロット・名前・技の対応表・mek 基本値など）は mods/mechs/tooru/mech_config.py
 
 EX = P + '/work/extracted'
 W = P + '/' + C.WORK_DIR
-MOD = P + '/' + C.MOD_DIR
-OUT = MOD + ('/variantB_waz110' if '--waz110' in sys.argv else '')
+MOD = P + '/' + C.OUT_DIR       # ビルドの出力（files/ と Update3.pac。改善版は modified/）
+if '--waz110' in sys.argv:
+    sys.exit('--waz110 は 2026-11-27 に廃止（WazaGroup 110 はゲンハが使う）')
+OUT = MOD
 DIAG = os.environ.get('TOORU_DIAG', '')       # one-off diagnostic packs (not the release): OUT -> MOD/diag_<name>
 if DIAG:
     OUT = MOD + '/diag_' + DIAG
 FILES = OUT + '/files'
-P0 = P + '/mods/phase0_test/files'
 DXSPM = EXT + '/NeXAS_DX/src/main/resources/game/bsdx/spm'
 BFE_SPR = P + '/' + C.BFE_SPR
 BFE_PNG = P + '/' + C.BFE_PNG
@@ -51,9 +51,9 @@ SPM_NAME = C.SPM_NAME
 SPR_SLOT = C.SPR_SLOT
 EFT_NAME, EFT_SLOT = C.EFT_NAME, C.EFT_SLOT
 WAZ_SLOT = C.WAZ_SLOT
-VARIANT110 = '--waz110' in sys.argv   # fallback variant: the mech directly at WazaGroup 110 (no placeholder entry)
+VARIANT110 = False   # --waz110 は廃止（2026-11-27）。下の分岐は waz110 版の名残   # fallback variant: the mech directly at WazaGroup 110 (no placeholder entry)
 if VARIANT110:
-    WAZ_SLOT = C.WAZ_SLOT_WAZ110
+    pass
 SE_CAT = C.SE_CAT
 VICTIM_ROW, VICTIM_ID = C.VICTIM_ROW, C.VICTIM_ID
 COIN = C.COIN
@@ -81,7 +81,7 @@ print('A. vanilla JSON ...')
 SHARED = list(SHARED_WAZ)
 jobs = [['b2j', 'bsdx', src(g + '.grp'), W + '/json/%s.grp.json' % g] for g in ('WazaGroup', 'SpriteGroup', 'SeGroup', 'BatVoice', 'MekaGroup', 'Term')]
 jobs += [['b2j', 'bsdx', src(n + '.waz'), W + '/json/%s.waz.json' % n] for n in SHARED + ['Kou']]
-jobs += [['b2j', 'bsdx', src('Kou.mek'), W + '/json/Kou.mek.json'], ['b2j', 'bsdx', DXSPM + '/SelectMekaMenuMeka.spm', W + '/json/SelectMekaMenuMeka.spm.json']]
+jobs += [['b2j', 'bsdx', src('Kou.mek'), W + '/json/Kou.mek.json'], ['b2j', 'bsdx', DXSPM + '/SelectMekaMenuMeka.spm', W + '/json/SelectMekaMenuMeka.spm.json'], ['b2j', 'bsdx', DXSPM + '/C_kou.spm', W + '/json/C_kou.spm.json']]
 porttool(*jobs)
 J = lambda n: jload(W + '/json/' + n)
 WGj, SGj, SEj, MGj = J('WazaGroup.grp.json'), J('SpriteGroup.grp.json'), J('SeGroup.grp.json'), J('MekaGroup.grp.json')
@@ -120,9 +120,10 @@ smm = J('SelectMekaMenuMeka.spm.json')
 assert len(smm['animData']) == 98
 tpl_anim = smm['animData'][41]
 thumb_pages = []
-for k, d in enumerate((1, 0)):
+import bfe2bsdx_icons as ICONS   # 12/12 作者, 調査記録 141: page 0 (front) = pattern 0, with the vanilla white edge
+for k, d in enumerate((0, 1)):
     fn = 's_%s_%d.png' % (SPM_NAME, k + 1)
-    w_, h_ = page_png(spm['pageData'][d], W + '/spm/png/' + fn)
+    w_, h_ = ICONS.thumbnail(spm, W + '/spm/png', d, W + '/spm/png/' + fn)
     img = len(smm['imageData']); smm['imageData'].append({'imageName': fn})
     p = copy.deepcopy(smm['pageData'][tpl_anim['patData'][0]['pageNo'][0]])
     rect = {'left': -(w_ // 2), 'top': -(h_ // 2), 'right': w_ - w_ // 2, 'bottom': h_ - h_ // 2}
@@ -134,6 +135,9 @@ for k, pt in enumerate(na['patData']):
     pt['pageNo'] = [thumb_pages[k]]
 smm['animData'].append(na); THUMB = len(smm['animData']) - 1
 smm['numPageData'], smm['numImageData'], smm['numAnimData'] = len(smm['pageData']), len(smm['imageData']), len(smm['animData'])
+# HUD / enemy-select icon C_<spm name>.spm (the exe builds the name, 0x4ab25a; 12/12 作者, 調査記録 141): front page shrunk, white rim
+HUD_NAME = 'C_%s' % SPM_NAME
+hud = ICONS.hud_icon(spm, W + '/spm/png', 0, J('C_kou.spm.json'), HUD_NAME, W + '/spm/png/%s_0001.png' % HUD_NAME)
 
 # ============================================================================== C. waz
 print('C. waz ...')
@@ -544,7 +548,7 @@ print('G. generate ... (%d balanced hit records taken aside)' % len(BAL_RECS))
 CK = W + '/check'
 gen = {MEKA_NAME + '.mek': (mek, 'mek'), MEKA_NAME + '.waz': (tooru_waz, 'waz'), 'WazaGroup.grp': (WGj, 'grp'),
        'SpriteGroup.grp': (SGj, 'grp'), 'SeGroup.grp': (SEj, 'grp'), 'MekaGroup.grp': (MGj, 'grp'),
-       SPM_NAME + '.spm': (spm, 'spm'), EFT_NAME + '.spm': (eft, 'spm'), 'SelectMekaMenuMeka.spm': (smm, 'spm')}
+       SPM_NAME + '.spm': (spm, 'spm'), EFT_NAME + '.spm': (eft, 'spm'), 'SelectMekaMenuMeka.spm': (smm, 'spm'), HUD_NAME + '.spm': (hud, 'spm')}
 for f in appended:
     gen[SHARED[f] + '.waz'] = (SHW[f], 'waz')
 jobs = []
@@ -574,9 +578,9 @@ for f in appended:   # vanilla shared waz must be an exact byte prefix
 # png
 for d_ in (W + '/spm/png', W + '/eft/png'):
     for fn in os.listdir(d_):
-        if fn in {x['imageName'] for x in spm['imageData'] + eft['imageData'] + smm['imageData'][-2:]}:
+        if fn in {x['imageName'] for x in spm['imageData'] + eft['imageData'] + smm['imageData'][-2:] + hud['imageData']}:
             shutil.copyfile(d_ + '/' + fn, FILES + '/' + fn)
-need = {x['imageName'] for x in spm['imageData']} | {x['imageName'] for x in eft['imageData']} | {x['imageName'] for x in smm['imageData'][-2:]}
+need = {x['imageName'] for x in spm['imageData']} | {x['imageName'] for x in eft['imageData']} | {x['imageName'] for x in smm['imageData'][-2:] + hud['imageData']}
 assert need <= set(os.listdir(FILES)), need - set(os.listdir(FILES))
 
 # dat tables
@@ -596,7 +600,7 @@ def smmd(t, r):
     r[VICTIM_ROW] = [NEW_ID, THUMB, -1]; r.append(victim)
 dat_rw(EX + '/Config/SelectMekaMenu.dat', smmd, FILES + '/SelectMekaMenu.dat')
 def mp(t, r):
-    assert len(r) == 70 and r[30] == [VICTIM_ID]; r[30] = [NEW_ID]
+    assert len(r) == 70 and r[C.PILOT_ROW] == [VICTIM_ID]; r[C.PILOT_ROW] = [NEW_ID]
 dat_rw(EX + '/Config/MekaPilot.dat', mp, FILES + '/MekaPilot.dat')
 def mk(t, r):
     assert len(r) == 99 and NEW_ID not in [x[0] for x in r]; r.append([NEW_ID, COIN])
@@ -610,7 +614,7 @@ shutil.copyfile(W + '/spm/%s.spm.json' % SPM_NAME, CK + '/spm/%s.spm.json' % SPM
 r = subprocess.run([sys.executable, T + '/mek_check.py', CK + '/mek/%s.mek.json' % MEKA_NAME, '--json-dir', CK, VAN], capture_output=True, text=True)
 open(W + '/mek_check.txt', 'w').write(r.stdout + r.stderr)
 print('   ' + '\n   '.join(r.stdout.strip().splitlines()[-6:]))
-assert 'OK (no violations)' in r.stdout, 'mek_check failed (see work/tooru_port/mek_check.txt)'
+assert 'OK (no violations)' in r.stdout, 'mek_check failed (see %s/mek_check.txt)' % C.WORK_DIR
 also = ','.join(SHARED[f] for f in appended)
 if also:
     def full(mekjson, roots):
@@ -623,7 +627,7 @@ if also:
     print('   full check (%s, --spm): %d violations, %d not in vanilla baseline' % (also, len(v1), len(extra)))
     assert not extra, extra[:10]
 
-# waz_summary view: vanilla JSON (symlinks) overridden by this build's files -> python3 tools/waz_summary.py Tooru --json-dir work/tooru_port/view
+# waz_summary view: vanilla JSON (symlinks) overridden by this build's files -> python3 tools/waz_summary.py <機体> --json-dir <WORK_DIR>/view
 _link = shutil.copyfile if os.name == 'nt' else os.symlink    # Windows の symlink は権限が要るのでコピーで代用
 VIEW = W + '/view'; shutil.rmtree(VIEW, ignore_errors=True)
 for sub in ('bin', 'dat', 'grp', 'mek', 'spm', 'waz'):
@@ -635,6 +639,11 @@ for sub in ('bin', 'dat', 'grp', 'mek', 'spm', 'waz'):
             if os.path.lexists(VIEW + '/%s/%s' % (sub, f)):
                 os.remove(VIEW + '/%s/%s' % (sub, f))
             _link(CK + '/%s/%s' % (sub, f), VIEW + '/%s/%s' % (sub, f))
+
+# ============================================================================== H2. select-screen art (調査記録 123)
+# art/select/tooru/pilot.png・meka.png があれば MekaPilot.spm の anim 30（MekaPilot.dat の行）に付ける。絵は git に入れない。
+import select_art
+select_art.apply(P, 'tooru', SPM_NAME, C.PILOT_ROW, FILES, DXSPM + '/MekaPilot.spm', W + '/select_art', porttool, jload, jsave, norm, rep)
 
 # ============================================================================== I. pac
 print('I. pac ...')
@@ -698,8 +707,14 @@ if not DIAG:
         jobs += [['j2b', jp, BFILES + '/' + n], ['b2j', 'bsdx', BFILES + '/' + n, BCK + '/back_%s.json' % n]]
     porttool(*jobs)
     for n in bgen:
-        back = jload(BCK + '/back_%s.json' % n)
-        if norm(back) != norm(jload(BCK + '/%s.json' % n)):
+        back = jload(BCK + '/back_%s.json' % n); mine = jload(BCK + '/%s.json' % n)
+        if n.endswith('.mek'):
+            # 11/30 (調査記録 122): 解説文（MOD_DESC）の長さが変わると武装の offset・ブロックの大きさが生成時に計算し直される（原作再現版の照合と同じく外して比べる）
+            for x in (back, mine):
+                for wv in x['mekWeaponInfoMap'].values():
+                    wv.pop('offset', None)
+                x.pop('mekBlocks', None); x.pop('mekHead', None)
+        if norm(back) != norm(mine):
             raise SystemExit('modified: re-parse mismatch: ' + n)
         fa_ = jload(W + '/json/back_%s.json' % n); k_ = bfe2bsdx_balance.KEYS
         if n == 'WazaGroup.grp':
@@ -709,9 +724,19 @@ if not DIAG:
             assert norm(fa_) == norm(back), 'modified: WazaGroup.grp differs outside the grown param'
             continue
         if n == B_MEK:
-            # mek: ノーマルダッシュの速度（ND_SPEED）だけが違う
+            # mek: ノーマルダッシュの速度（ND_SPEED）と武装の攻撃Ｌｖ（forceCrashAmount、EPX_GAUGE 11/24）だけが違う
             fa_['mekBasicInfo']['normalDashSpeed'] = back['mekBasicInfo']['normalDashSpeed']
-            assert norm(fa_) == norm(back), 'modified: %s differs outside normalDashSpeed' % n
+            for wv in fa_['mekWeaponInfoMap'].values():   # back は上で offset・mekBlocks・mekHead を外してある（11/30）
+                wv.pop('offset', None)
+            fa_.pop('mekBlocks', None); fa_.pop('mekHead', None)
+            for k_w, w_ in back['mekWeaponInfoMap'].items():
+                if fa_['mekWeaponInfoMap'][k_w]['forceCrashAmount'] != w_['forceCrashAmount']:
+                    print('   modified/: mek %s 攻撃Lv %d -> %d' % (w_['weaponName'], fa_['mekWeaponInfoMap'][k_w]['forceCrashAmount'], w_['forceCrashAmount']))
+                    fa_['mekWeaponInfoMap'][k_w]['forceCrashAmount'] = w_['forceCrashAmount']
+                if fa_['mekWeaponInfoMap'][k_w]['weaponDescription'] != w_['weaponDescription']:   # MOD_DESC（11/24）
+                    print('   modified/: mek %s 解説文を変更' % w_['weaponName'])
+                    fa_['mekWeaponInfoMap'][k_w]['weaponDescription'] = w_['weaponDescription']
+            assert norm(fa_) == norm(back), 'modified: %s differs outside normalDashSpeed / forceCrashAmount / weaponDescription' % n
             continue
         if n in B_SPM:
             # spm: 変えた anim / ページ（b_touched = ('a', n) / ('p', n)、末尾に足したページも含む）以外は原作再現版と同じ。

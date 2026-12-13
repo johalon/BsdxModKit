@@ -105,6 +105,20 @@ class LineBuilder:
                 cur = min(c1, cur + st / 256.0) if st > 0 else max(c1, cur + st / 256.0)
             d['retract_frames'] = ticks * 2
         d['per_frame'] = max(1, int(math.ceil(max(1, d['fire']['count'][0]) / 2.0)))
+        # LINEGROW (2026-11-25, 作者「ワイヤーを原作に近づける」「原作の正しい形」): BFE adds count_now segments per tick
+        # (exe 0x4498b0: n = min(loops - alive, count_now)), count_now moving from 初期 to 最終 by 増分/256 each tick
+        # (ｸｫｳﾄﾜｲﾔｰ Lv3 [10, 1, -1536]: 10, 4, 1, 1, ...; ﾓｰﾆﾝｸﾞｽﾀｰ [1, 3, 256]: 1, 2, 3, 3, ...). The old rule used
+        # 初期 only, spread over both frames of a tick (ceil(10/2) = 5 per F: the wire was out in 4F instead of ~16F).
+        c0, c1, st = (list(d['fire']['count']) + [0, 0, 0])[:3]
+        cur = float(max(1, c0)); left = max(1, d['fire']['loops']); grow = []
+        while left > 0 and len(grow) < 200:
+            n = max(1, min(left, int(cur))); grow.append(n); left -= n
+            if st > 0:
+                cur = min(max(1, c1), cur + st / 256.0)
+            elif st < 0:
+                cur = max(max(1, c1), cur + st / 256.0)
+        d['growth'] = grow                       # segments added on BFE tick k (= DiveX frame 2k)
+        d['refill'] = max(1, int(math.ceil(max(1, c1 if st else c0) / 2.0)))
         return d
 
     def _anim(self, ti, pi=None):
@@ -219,6 +233,10 @@ class LineBuilder:
             if extra_tip is not None and r == 'parent':
                 self._add_tip_spawn(s, newidx[extra_tip])
             getattr(self, '_' + (r or 'other'))(s, d, newidx, notes)
+            # WIREHOLD (2026-11-26) removed 2026-12-01 (C, 作者's videos of the original ﾜｲﾔｰﾏｲﾝ): the original holds ~30F,
+            # then the wire retracts and drags the enemy into the mine, whose ph3 ends on touching a mech (go_hit_mech 4)
+            # -> explosion. That 30F is the mine's ph2 (15 ticks, the phase that fires root 56) -> the spawn sample's
+            # 「親状態：全て」 retract on the mine's turn change was right; keeping the wire out to the mine's end was not.
             for o in walk(s):                     # root -> ライン親 spawn inside the chain (CLaser creation): PIERCE
                 if 'ceventEffectUnitList' in o and (effect_target(o) or (None,))[0] == LF and \
                         effect_target(o)[1] in newidx.values():
@@ -419,6 +437,7 @@ class LineBuilder:
         child_ids = {v for k, v in newidx.items() if role_of(self.fx.SH[LF]['skillList'][k]['skillNameJapanese']) == 'child'}
         for t, ph in enumerate(s['phasesInfo']):
             L = turn_len(ph); u = units(ph)
+            grown = []
             for o in (u[48]['skillInfoObjectList'] if 48 in u else []):
                 tg = effect_target(o)
                 if tg and tg[0] == LF and tg[1] in child_ids:
@@ -443,15 +462,67 @@ class LineBuilder:
                         s5['int2'] = s5['int5'] = d['segments']
                         if s4 is not None:
                             s4['int2'] = s4['int5'] = d['per_frame']
+                            if t == 0 and not grown:        # the turn-0 growth spawn (モーニングスター: from F1)
+                                grown.append(o)
+            for o in grown:                 # LINEGROW: BFE per-tick schedule (describe) as one-frame spawns on even frames
+                objs = units(ph)[48]['skillInfoObjectList']; i0 = objs.index(o); new = []
+                g = d['growth']; end = o['endFrame']
+                for k, n in enumerate(g):
+                    f = o['startFrame'] + 2 * k
+                    if f > end:
+                        break
+                    c = copy.deepcopy(o)
+                    self._frames(c, f, f)
+                    effect_sub(c, 4).update(int2=n, int5=n)
+                    new.append(c)
+                f_ = o['startFrame'] + 2 * len(g)
+                if f_ <= end:               # afterwards: BFE keeps re-adding 最終/tick (lines cut at a target re-grow)
+                    self._frames(o, f_, end)
+                    effect_sub(o, 4).update(int2=d['refill'], int5=d['refill'])
+                    new.append(o)
+                objs[i0:i0 + 1] = new
+                notes.append('ライン親 turn %d: growth %s per BFE tick (frames 0,2,4..; BFE count %s), then %d/F' % (
+                    t, ','.join(str(n) for n in d['growth']), list(d['fire']['count']), d['refill']))
+                self.rep.add('LINEGROW', '%s: ライン親 growth per tick %s (was %d/F)' % (
+                    self.name(d['root']), ','.join(str(n) for n in d['growth']), d['per_frame']))
             if 0 in u:            # parent drawn by the template (laser bit glow) = BFE root sprite
                 put_slot(ph, 0, self._sprite_events(self._anim(d['root']), L), self.lib)
                 drop_slots(ph, (7,))
             bph = line['phases'][min(t, len(line['phases']) - 1)]
             if t < len(line['phases']):
+                nk = bph['noke_mech']
+                ph1_ = line['phases'][1] if len(line['phases']) > 1 else None
+                if t == 0 and len(s['phasesInfo']) > 1 and nk.get('direction') == 3 and nk.get('speed_init', 0) < 0 and ph1_ \
+                        and ph1_['hit']['hits_mech'] not in (0, 254) and ph1_['hit']['power'] > 0 \
+                        and ph1_['noke_mech'].get('speed_init', 0) < 0:
+                    # (only where the retract turn pulls too: ｽｳｨﾝｸﾞﾜｲﾔｰ：ﾗｲﾝ ph1 does not hit, its -2 is the only pull and
+                    # stays; the modified SW_WIREFLOAT tunes it)
+                    # A 2026-12-01 (WIRETAUT, 作者「引き寄せのタイミングが違う」 / ゲンハ 「ワイヤーが敵を拘束せずに弾き飛ばしている」):
+                    # BFE ｸｫｳﾄﾜｲﾔｰ：ﾗｲﾝ ph0 has the same pull (direction 3 = toward the root, -24) as ph1, but in the original
+                    # the victim does not move while the line is out: videos 12/01 hold ~12F (Quote) / ~30F (Wire Mine), the
+                    # pull comes with the retract (why ph0 does not move the victim in BaldrForce.exe is not traced:
+                    # 0x441fb0 dir 3 / 0x4422e0 touch freeze). DiveX applied the pull from the first hit -> the enemy was
+                    # dragged / knocked while the wire grew. Rule: a line whose turn 0 pulls toward the root and that has a
+                    # retract turn holds on turn 0 (のけぞり速度 0, hitstun kept), pulls on the retract turn only.
+                    bph = dict(bph); bph['noke_mech'] = dict(nk, speed_init=0)
+                    self.rep.add('WIRETAUT', '%s: ライン親 turn 0 holds the target (のけぞり速度 0, was BFE %d toward the root); '
+                                 'the pull comes on the retract turn' % (self.name(d['root']), nk['speed_init']))
                 self._hits(ph, bph, L, notes, 'ライン親 turn %d (BFE Tama %d ph%d)' % (t, d['line'], t), segments=d['segments'], ti=d['line'])
             n = self._strip_foreign_spawns(ph)
             if n:
                 notes.append('ライン親 turn %d: %d 甲 effect spawn(s) dropped' % (t, n))
+
+    @staticmethod
+    def _frames(o, s, e):
+        """an event object at frames s..e; its sub-units' ranges are RELATIVE to the object (vanilla モーニングスター
+        Laser[88]: object F1-152, subs 0-151); copies get offset 0 (re-serialised)"""
+        o['startFrame'], o['endFrame'] = s, e
+        for x in walk(o):
+            if 'offset' in x:
+                x['offset'] = 0
+        for u in o['ceventEffectUnitList']:
+            if isinstance(u.get('data'), dict) and 'endFrame' in u['data']:
+                u['data']['startFrame'], u['data']['endFrame'] = 0, e - s
 
     def _seg_zoom(self, ti):
         """W 2026-11-03: BFE sprite zoom of a segment Tama = its first sprite event's zoom init, WHATEVER the zoom 'type'

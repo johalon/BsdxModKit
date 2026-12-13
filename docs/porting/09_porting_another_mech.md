@@ -1,5 +1,7 @@
 # 09 別の機体を移植するとき — 透に固有な部分と、使い回せる部分
 
+> **2026-11-27 構成変更**: waz110 版は廃止、普段のビルドは開発パック（`out/dev`）だけ、パスは `mods/mechs/<機体>`・`work/<機体>`・`out/`。旧パスの読み替えは 02 §13。下の過去の例（sha・ログ）は当時のまま。
+
 対象: 今後 (1) BALDR FORCE EXE（BFE）の透以外の機体、(2) BALDR HEART EXE（BHE）の機体（ツクヨミは phase3a で着手済み・保留）を DiveX に移植する場合に、
 今のパイプラインの「どこがそのまま使え、どこを機体ごとに用意し直すか」を、コードを読んだ結果でまとめる。
 完璧な汎用化は目標にしない（作者方針）。整理案（§6）のうち **案 1・2・3・7 は実施済み**（2026-11-16、4 パックの sha256 不変）、案 4 以降は案だけ。
@@ -29,7 +31,7 @@
   BFE 系と共有できるのは PortTool（JSON⇔バイナリ）、grp/dat の登録、mek_check、nexaspac、MaterialBlock の作り方、GUI。変換本体は別系統。
 * 整理案（§6）は、出力を 1 バイトも変えずに「4 パックの sha256 が変わらない」ことで検証できるものから順に並べた。最優先は
   **(1) 機体設定を 1 か所（mods/<機体>/ の設定モジュール）へ寄せる**、**(2) 変換器の中の透専用の表（SINK_SKILLS・COMBOV3・EFT_SLOT 135 の直書き）を引数化する**。
-  → 2026-11-16 に (1)(2) と案 7（BFE 共通の定数を common へ）を実施した。透の設定は `mods/phase3b_tooru/mech_config.py`、変換器は透の技名を持たない（§2.0）。
+  → 2026-11-16 に (1)(2) と案 7（BFE 共通の定数を common へ）を実施した。透の設定は `mods/mechs/tooru/mech_config.py`、変換器は透の技名を持たない（§2.0）。
 
 ---
 
@@ -37,15 +39,15 @@
 
 | 項目 | 透（phase3b）の値 | 出どころ |
 |---|---|---|
-| 機体 ID（MekaGroup） | 10（Sora2 の枠を転用） | build_phase3b.py:45、:425-426 |
+| 機体 ID（MekaGroup） | 10（Sora2 の枠を転用） | tooru/build.py:45、:425-426 |
 | WazaGroup | [110] 空き（ツクヨミ用の置き場）、[111] Tooru（`--waz110` 版は 110 に直接） | :50-53、:419-422 |
 | SpriteGroup | 135 tooru_eft.spm（BFE エフェクト）、136 tooru.spm（機体） | :48-49、:423-424 |
 | SeGroup | カテゴリ 37（宇田川）の末尾に BFE_*.ogg | :54、:284 |
 | 共通 waz への追記 | 弾 → Tama04、エフェクト → Tama02、ライン → Laser | :55 |
 | 選択画面 | 晴嵐（ID 97）の行 27 を借りる、サムネ anim 98 | :56、:151-154、:615-617 |
-| 出力 | mods/phase3b_tooru/{files,Update3.pac}、modified/、variantB_waz110/、work/tooru_port/、調査記録 15*.md | :27-35、:747-751、:795 |
+| 出力 | `<OUT_DIR>/{files,Update3.pac}`・`modified/`（写しの中）、`work/<機体>/`、調査記録 15*.md | mech_config.OUT_DIR / WORK_DIR |
 
-ビルドの流れ（A〜I2）はノウハウ 02（docs/porting/02_build_and_pac.md）の表を参照。4 パック = 原作再現版・改善版 × 通常・waz110。
+ビルドの流れ（A〜I2）はノウハウ 02（docs/porting/02_build_and_pac.md）の表を参照。機体は `tools/build_packs.py` の `STACK` に足し、`mech_config.STATUS` で release / dev を決める（02 §1）。
 現行の sha256 先頭（2026-11-16、制作記録 末尾）: 3b `D08A1C91` / waz110 `865F18C5`、modified `70F001E7` / waz110 `6F648BFE`。
 
 PC でのビルド: `python tools/build_packs.py`（git から見えるファイルを `<PROJECT>/_ws/proj` に重ねてビルドし、照合して配置する。02 §3）。
@@ -59,7 +61,7 @@ PC でのビルド: `python tools/build_packs.py`（git から見えるファイ
 
 | 何 | 今の置き場 | 備考 |
 |---|---|---|
-| 機体 ID・スロット・名前・入出力パス・`TEMPLATE`・`SKILLS`・`HIDDEN`・技名の付け直し（`RENAME`）・説明文の行（`equip_index()`）・初期装備・イニシャライザ・mek 基本値（`MEK_BASIC`）・`HITLOCK_KEEP(_TURNS)`・G1 の技名（`HITSTOP_MOVE_F1`・`NOKEZORI_ZERO`）・`SINK_SKILLS`・`COMBO_V3_MODULE`・ラベル `LABEL`・WazaGroup 名・サムネ名・自動生成表の見出し | **`mods/phase3b_tooru/mech_config.py`** | build は `import mech_config as C` で読む（同じフォルダ）。値は移す前と同じ |
+| 機体 ID・スロット・名前・入出力パス・`TEMPLATE`・`SKILLS`・`HIDDEN`・技名の付け直し（`RENAME`）・説明文の行（`equip_index()`）・初期装備・イニシャライザ・mek 基本値（`MEK_BASIC`）・`HITLOCK_KEEP(_TURNS)`・G1 の技名（`HITSTOP_MOVE_F1`・`NOKEZORI_ZERO`）・`SINK_SKILLS`・`COMBO_V3_MODULE`・ラベル `LABEL`・WazaGroup 名・サムネ名・自動生成表の見出し | **`mods/mechs/tooru/mech_config.py`** | build は `import mech_config as C` で読む（同じフォルダ）。値は移す前と同じ |
 | `SKILL_BASE`、共通 waz の並び `SHARED_WAZ`、追記先 `BULLET_FILE/EFFECT_FILE/LASER_FILE`（4/2/6）、BFE 基本モーションの表 `BASIC`、`BASIC_ANIM_SLOT {59: 26}` | **`tools/bfe2bsdx_common.py`** | BFE 機ならどれも同じ決まり。spm・waz・build・attack_count_check が import する |
 | SINK の技名 | `Converter(sink_skills=)` で受け取る（既定は空） | 渡さなければ SINK は効かない |
 | COMBOV3 の表（`bfe2bsdx_combo_v3`） | `Converter(combo_v3=<module>)`・`Fx(combo_v3=)` で受け取る（既定 None） | None なら COMBOCLS だけ。別機体の同名の技に透の値は当たらない |
@@ -67,12 +69,12 @@ PC でのビルド: `python tools/build_packs.py`（git から見えるファイ
 | 改善版の挙動の調整の対象ファイル | `bfe2bsdx_modified_behavior.apply(new, self_waz=, bullet_waz=, spm_file=, eft_file=, eft_slot=)` | build が `MEKA_NAME + '.waz'`、`SHARED[BULLET_FILE] + '.waz'`、`SPM_NAME + '.spm'`、`EFT_NAME + '.spm'`、`EFT_SLOT` を渡す |
 | **まだ透の値が残っている所** | `tools/modified_tweaks.py`（調整の表）、`bfe2bsdx_combo_v3.py`（表そのもの）、`bfe2bsdx_balance.py`（`SELF_WAZ 'Tooru.waz'`・`SELF_ARMOR_*`・表題）、`bfe2bsdx_modified_behavior.py` の各関数の技名・弾名、`tools/build_packs.py`（`mods/phase3b_tooru` の場所）、build の G0 診断（`TOORU_DIAG`） | 改善版の調整は §6 案 4（未実施）。build の I2 は今のところ透の調整をそのまま当てる → 別機体では I2 を外すか、調整を機体ごとに用意する（§8） |
 
-### 2.1 mods/phase3b_tooru/build_phase3b.py
+### 2.1 mods/mechs/tooru/build.py
 
 | 行 | 内容 | 分類 | 別機体でどうするか |
 |---|---|---|---|
 | 21 | `sys.path.insert(0, '/path/to/workspace/tools')` | (a) パス | 案 3 → 実施済み: `__file__` 起点 |
-| 27-43 | 入出力パス（`work/bfe_spr/tooru.json`、`work/bfe_png`、`work/bfe_waz/TOORU_named.json`、`Tama_named.json`、`work/bfe_se`、`EquipmentInfo.DAT`、`work/bfe_effect`、`work/tooru_port`、`mods/phase3b_tooru`） | (a) | 機体名で組み立てる。Tama・Effect・SE は BFE 共通（機体に依存しない） → 実施済み: mech_config（`BFE_*`、`MOD_DIR`、`WORK_DIR`、`NOTES_*`） |
+| 27-43 | 入出力パス（`work/bfe_spr/tooru.json`、`work/bfe_png`、`work/bfe_waz/TOORU_named.json`、`Tama_named.json`、`work/bfe_se`、`EquipmentInfo.DAT`、`work/bfe_effect`、`work/tooru`、`mods/phase3b_tooru`） | (a) | 機体名で組み立てる。Tama・Effect・SE は BFE 共通（機体に依存しない） → 実施済み: mech_config（`BFE_*`、`MOD_DIR`、`WORK_DIR`、`NOTES_*`） |
 | 45-58 | `NEW_ID 10`、`MEKA_NAME/CODE 'Tooru'/'TOORU'`、`SPM_NAME 'tooru'`、`SPR_SLOT 136`、`EFT_SLOT 135`、`WAZ_SLOT 111`、`SE_CAT 37`、`BULLET/EFFECT/LASER_FILE 4/2/6`、`VICTIM_ROW 27 / VICTIM_ID 97`、`COIN 150`、`MARKER_*` | (a) | すべて差し替え。スロットの空きは §5 → 実施済み: mech_config（`BULLET/EFFECT/LASER_FILE` だけは BFE 共通として common） |
 | 62-64 | `OLD_CODES`（BFE 技番号 → 旧 weaponSequence 名 ARMJAB など。ない番号は `BFE%03d`） | (a) | 新機体は全部 `BFE%03d` でよい（旧名は 20 技版の互換のため） |
 | 65-74 | **`TEMPLATE`**: BFE 技番号（Lv3 = 3e+2、189-212）→ 甲の武装番号（テンプレート） | (a) | **機体ごとに作り直す最大の表**。§3.2 → 実施済み: mech_config |
@@ -103,7 +105,7 @@ PC でのビルド: `python tools/build_packs.py`（git から見えるファイ
 | 566-602 | 生成 → 再パース一致、共通 waz の先頭バイト一致、png のコピー | (b) | そのまま |
 | 604-624 | dat: WeaponEquip（103 行）、SelectMekaMenu（99 行・VICTIM）、MekaPilot（70 行・行 30）、Meka.dat（99 行に追加） | (a) 行・ID / (b) 方法 | 行番号の assert はバニラ前提（§5.4） |
 | 629-645 | mek_check（違反 0）と `--full --spm --also-waz`（バニラ Sora.mek との差 0） | (b) | そのまま |
-| 648-657 | `work/tooru_port/view`（waz_summary 用） | (a) パス | |
+| 648-657 | `work/tooru/view`（waz_summary 用） | (a) パス | |
 | 659-667 | pac 作成と展開検証 | (b) | そのまま |
 | 674-753 | 改善版（modified/）: balance → modified_behavior。`B_SPM`（:684）、`調査記録 15b`・`調査記録 15c` を書く（:749-751） | (d) | 調整の中身は全部機体ごと（§2.4） |
 | 754-786 | weapons.json / weapons_table.md | (b) | そのまま |
@@ -113,7 +115,7 @@ PC でのビルド: `python tools/build_packs.py`（git から見えるファイ
 
 | ファイル:行 | 内容 | 分類 | 備考 |
 |---|---|---|---|
-| bfe2bsdx_common.py:7-14 | `P = '/path/to/workspace'`、`SNAP`（`work/tooru_port/nexas_snap`、環境変数 `BFE2BSDX_SNAP`）、gradle の jar の場所、`VAN`（バニラ JSON） | (a) パス | SNAP の置き場所が `tooru_port` 配下なのは歴史的な理由だけ |
+| bfe2bsdx_common.py:7-14 | `P = '/path/to/workspace'`、`SNAP`（`work/nexas_snap`、環境変数 `BFE2BSDX_SNAP`）、gradle の jar の場所、`VAN`（バニラ JSON） | (a) パス | SNAP の置き場所が `tooru_port` 配下なのは歴史的な理由だけ |
 | bfe2bsdx_waz.py:44 | `SKILL_BASE = 60`（機体 spm の anim = 60 + SPR スロット） | (b) | spm 側（bfe2bsdx_spm.py:36）と同じ値を別々に定義している → 実施済み: common の 1 つに |
 | bfe2bsdx_waz.py:47 | `SPRITE_ATTR`（描画属性 → slot 7） | (b) | exe 0x443665 |
 | bfe2bsdx_waz.py:49 | **`SINK_SKILLS = {'インペリアルストライク', 'インペリアルファイナル'}`** | (c) | 変換器の中の唯一の技名表（mech モード）。:1266 で使う → 実施済み: `Converter(sink_skills=)`、値は mech_config |
@@ -142,7 +144,7 @@ PC でのビルド: `python tools/build_packs.py`（git から見えるファイ
 |---|---|---|
 | tools/provenance.py:60 | `write(path, mech, rows, header_lines)` — 機体名は引数。`KIND_CAT`（:28-33）は Report の種別 → 出どころ区分の表 | (b)（機体非依存） |
 | tools/tooru_weapon_table.py:25-26 | `NAMES`（共通 waz 0..7）、`TOORU_FILE = (110, 111)` | (a) → 2026-11-16 に `tools/weapon_table.py` へ置き換え（`--mech` で mech_config を読む。WazaGroup は pac から） |
-| 同 :35-39 | `<root>/_ws/proj/work/tooru_port/check…`、`mods/phase3b_tooru/…/Update3.pac` を組み立て（`__file__` 起点。**PC の `_ws` 配置前提**） | (a) |
+| 同 :35-39 | `<root>/_ws/proj/work/tooru/check…`、`mods/phase3b_tooru/…/Update3.pac` を組み立て（`__file__` 起点。**PC の `_ws` 配置前提**） | (a) |
 | 同 :55-61, 123 | `back_Tooru.waz.json` / `back_Tooru.mek.json`、表題 `'# 透 …'` | (a) |
 | tools/bfe2bsdx_balance.py:63-69 | `SELF_ARMOR_*`（Tooru.waz の slot 36）、`SELF_WAZ = 'Tooru.waz'` | (a) |
 | 同 :25-52 | `OVERRIDES` / `RAPID` / `MKE` / `FINISH` / `DRILL` / `HITCAP` / `FC_MIN` / `FC_POWER` … を modified_tweaks から**モジュール読み込み時に**組み立てる | (d) |
@@ -253,7 +255,7 @@ PC でのビルド: `python tools/build_packs.py`（git から見えるファイ
 
 | 部品 | 共有／別 | 備考 |
 |---|---|---|
-| PortTool（JSON ⇔ バイナリ、再パース一致） | **共有** | ただし呼び出しは 2 系統: `bhe2bsdx.porttool`（`tools/nexas_build`）と `bfe2bsdx_common.porttool`（スナップショット `work/tooru_port/nexas_snap`）。build_phase3a は自前の classpath（:65-70）も持つ |
+| PortTool（JSON ⇔ バイナリ、再パース一致） | **共有** | ただし呼び出しは 2 系統: `bhe2bsdx.porttool`（`tools/nexas_build`）と `bfe2bsdx_common.porttool`（スナップショット `work/nexas_snap`）。build_phase3a は自前の classpath（:65-70）も持つ |
 | nexaspac.py（pac 作成・展開検証） | 共有 | |
 | bsdx_dat（dat の読み書き）、grp の登録の書き方 | 共有（コードは各 build に重複） | MekaGroup[10]・WeaponEquip・SelectMekaMenu・MekaPilot・Meka.dat の処理はほぼ同じ |
 | mek_check.py（W/A/V/M/R1-R9、`--full`、`--also-waz`） | 共有 | ツクヨミの作業で R8・R9・`--also-waz`・`--full` を追加（調査記録 08 §2.4） |
@@ -316,18 +318,18 @@ SpriteGroup が実質の上限。BFE 機をもう 1 機入れるときの選択�
 ## 6. 拡張しやすくするための整理案（案 1・2・3・7 は実施済み、ほかは案のみ）
 
 並びは「小さく安全で、4 パックの sha256 が変わらないことで検証できる」順。検証の共通手順:
-`work/tooru_port/BUILD.lock` を作ってから 4 パックをビルド（`build_phase3b.py` と `--waz110`）→ 3b `D08A1C91`・waz110 `865F18C5`・modified `70F001E7`・waz110 `6F648BFE`（2026-11-16 時点、最新値は 制作記録 末尾）と一致、
-さらに自動生成の `調査記録 15`・`15b`・`15c` と `work/tooru_port/report.txt`・`weapons_table.md` が変わらないこと（git diff が空）。
+`work/BUILD.lock` を作ってから 4 パックをビルド（`tooru/build.py` と `--waz110`）→ 3b `D08A1C91`・waz110 `865F18C5`・modified `70F001E7`・waz110 `6F648BFE`（2026-11-16 時点、最新値は 制作記録 末尾）と一致、
+さらに自動生成の `調査記録 15`・`15b`・`15c` と `work/tooru/report.txt`・`weapons_table.md` が変わらないこと（git diff が空）。
 **検証は `python tools/build_packs.py`（表示がすべて `same` なら出力は不変）。**
 
 | 優先 | 案 | 触るファイル | 影響範囲 | sha256 で検証できるか | リスク |
 |---|---|---|---|---|---|
-| **1（実施済み 2026-11-16）** | **機体固有の値を 1 つの設定モジュールへ**（→ `mods/phase3b_tooru/mech_config.py`。§2.0）: `mods/phase3b_tooru/mech_config.py`（仮）に build 先頭 :27-82 の定数・表（ID・スロット・名前・`TEMPLATE`・`SKILLS`・`HIDDEN`・初期装備・mek 基本値 :293-297・HITLOCK_KEEP・ラベル `'透移植'`）を移し、build はそれを import する。値は 1 文字も変えない | build_phase3b.py、新規 1 ファイル | 透のビルドだけ | **できる**（純粋な移動） | 低。sync.sh は build_phase3b.py の `['python3', `・ffmpeg ブロック・`os.symlink(` を文字列で探して書き換える → これらを build 側に残せば影響なし |
+| **1（実施済み 2026-11-16）** | **機体固有の値を 1 つの設定モジュールへ**（→ `mods/mechs/tooru/mech_config.py`。§2.0）: `mods/mechs/tooru/mech_config.py`（仮）に build 先頭 :27-82 の定数・表（ID・スロット・名前・`TEMPLATE`・`SKILLS`・`HIDDEN`・初期装備・mek 基本値 :293-297・HITLOCK_KEEP・ラベル `'透移植'`）を移し、build はそれを import する。値は 1 文字も変えない | tooru/build.py、新規 1 ファイル | 透のビルドだけ | **できる**（純粋な移動） | 低。sync.sh は tooru/build.py の `['python3', `・ffmpeg ブロック・`os.symlink(` を文字列で探して書き換える → これらを build 側に残せば影響なし |
 | **2（実施済み 2026-11-16）** | **変換器の中の透専用の値を引数・設定へ**（→ §2.0。balance の `SELF_WAZ` は案 4 と一緒に）: `SINK_SKILLS` を Converter の引数に、COMBOV3 を「機体ごとの表を渡したときだけ効く」形に（既定 = 透の表で今と同じ）、modified_behavior の `135` を `EFT_SLOT` の値に、`'Tama04.waz'`・`'Tooru.waz'`・`'tooru.spm'` を apply() の引数に、FOLLOWCUT の `'透移植弾'` を `fx.label + '弾'` に | bfe2bsdx_waz.py、bfe2bsdx_combo_v3.py、bfe2bsdx_modified_behavior.py、bfe2bsdx_balance.py、build | 変換器（透以外の利用者はいない） | **できる**（既定値が今の値なら出力は同じ） | 低〜中。COMBOV3 は 3b にも効くので、引数の渡し忘れで 3b が変わる → sha で検出できる |
 | **3（実施済み 2026-11-16）** | **パスのハードコードを `__file__` 起点に**: `bfe2bsdx_common.P`、build :21、bfe2bsdx_spm:181、bfe2bsdx_eft:35、bfe2bsdx_effmap:11-14、bhe2bsdx:15、build_phase3a、build_merged、tests、porttool.sh 等の `/path/to/workspace`・`/path/to/ext`・`/opt/gradle-8.14.3/lib` | tools/*.py、mods/*/build*.py、tools/*.sh、**tools/win_build/sync.sh** | 全ビルド、PC ビルド | **できる**（パスだけ） | 中。**sync.sh の sed（`/path/to/workspace` → `_ws/proj`）が不要になるので sync.sh も同時に直す**。`/path/to/ext`（NeXAS_DX の位置）は `_ws/ext` と相対関係が違う（クラウドは `proj` の兄弟 `ext`、PC は `_ws/ext`）→ 環境変数（例 `NEXAS_DX`）で渡すのが安全。tooru_weapon_table.py はすでに `_ws/proj` 前提（:35）でクラウドでは動かない点も合わせて揃える |
 | **4** | **改善版の調整を機体ごとの置き場へ**: `tools/modified_tweaks.py` の `TWEAKS` を `mods/phase3b_tooru/tweaks.py`（仮）へ移し、balance・combo_v3・modified_behavior はモジュール読み込み時ではなく `apply(tweaks)` で受け取る。tools/modified_tweaks.py は互換のため残すか、透の表を読む薄い入口に | modified_tweaks.py、bfe2bsdx_balance.py（:23-68 の組み立て）、bfe2bsdx_combo_v3.py（:126-127）、bfe2bsdx_waz.py（:78-79 `ROLE_G_MOD`）、modified_behavior | 改善版（と、ROLE/COMBOV3 経由で 3b） | **できる** | 中。今は import 時に値が決まる作りなので、読み込み順の変化で値が変わらないか注意。作者が触る「一覧と切り替え」の場所が変わる → ノウハウ・HUMAN 向け説明の更新が要る |
-| **5** | **ビルドの共通部分の切り出し**: `tools/bsdx_build_common.py`（仮）に、grp/dat の登録（:604-624 と build_phase3a の同等部分）、生成→再パース一致（:566-594）、mek_check と `--full` 基準比較（:629-645）、pac 作成・展開検証（:659-667）、view 作成を関数化。Report・porttool も 1 つに | build_phase3b.py、build_phase3a.py、build_merged.py、bfe2bsdx_common.py、bhe2bsdx.py | 全ビルド | 3b は**できる**。3A・merged は今の pac の sha が記録されておらず、入力（work/bhe_tsukuyomi* など）がワークスペースに無い → 検証できるのは 3b だけ | 中。sync.sh が `capture_output=True, text=True, env=env)` を書き換えている（bfe2bsdx_common の porttool）→ 移す先でも同じ文字列か、sync.sh を直す |
-| **6** | **バニラ前提の assert を「前の状態」前提に**: build の :110・:609・:616・:620・:623 と共通 waz・SeGroup の追記位置を「入力の grp/dat の今の件数」から決め、**入力を 1 機目の出力に差し替えられる**ようにする（2 機目を積むため） | build_phase3b.py、bfe2bsdx_tama（`_alloc` は既に `len(SH[f])` 起点）、SeMap | 透のビルド（入力がバニラなら同じ） | **できる**（入力がバニラなら同じ番号） | 中。assert は「想定外の入力で黙って壊さない」ための保険なので、件数の検査は残して「期待値を入力から取る」形に |
+| **5** | **ビルドの共通部分の切り出し**: `tools/bsdx_build_common.py`（仮）に、grp/dat の登録（:604-624 と build_phase3a の同等部分）、生成→再パース一致（:566-594）、mek_check と `--full` 基準比較（:629-645）、pac 作成・展開検証（:659-667）、view 作成を関数化。Report・porttool も 1 つに | tooru/build.py、build_phase3a.py、build_merged.py、bfe2bsdx_common.py、bhe2bsdx.py | 全ビルド | 3b は**できる**。3A・merged は今の pac の sha が記録されておらず、入力（work/bhe_tsukuyomi* など）がワークスペースに無い → 検証できるのは 3b だけ | 中。sync.sh が `capture_output=True, text=True, env=env)` を書き換えている（bfe2bsdx_common の porttool）→ 移す先でも同じ文字列か、sync.sh を直す |
+| **6** | **バニラ前提の assert を「前の状態」前提に**: build の :110・:609・:616・:620・:623 と共通 waz・SeGroup の追記位置を「入力の grp/dat の今の件数」から決め、**入力を 1 機目の出力に差し替えられる**ようにする（2 機目を積むため） | tooru/build.py、bfe2bsdx_tama（`_alloc` は既に `len(SH[f])` 起点）、SeMap | 透のビルド（入力がバニラなら同じ） | **できる**（入力がバニラなら同じ番号） | 中。assert は「想定外の入力で黙って壊さない」ための保険なので、件数の検査は残して「期待値を入力から取る」形に |
 | **7（実施済み 2026-11-16）** | **SKILL_BASE と BFE 共通の定数を 1 か所に**（→ `bfe2bsdx_common`。§2.0）: bfe2bsdx_spm:36 と bfe2bsdx_waz:44 の `SKILL_BASE`、`BULLET_FILE` などの共通 waz 番号、BFE の基本モーション表（spm `BASIC` と build `BASIC_ANIM_MAP`）を `bfe2bsdx_common` に | bfe2bsdx_common.py、spm.py、waz.py、build | 変換器 | **できる** | 低 |
 | **8** | **BFE エフェクト spm・BFE SE カテゴリを機体共通の資源として扱う設計メモ**（コードは 2 機目のときに）: §5.3 (i)・§5.5 の和集合方式。ラベルは機体ごと、弾は機体ごとの複製 | 文書のみ（notes 新規） | なし | — | なし（設計だけ）。実装するときは改善版の IF_RECT の前提（:599-612）を見直す |
 
@@ -377,11 +379,11 @@ BFE の別の機体（仮に `<mech>`）を 1 機、透と同じ作りで足す�
 | # | ファイル | 中身 | 透での例 |
 |---|---|---|---|
 | 1 | `work/bfe_spr/<mech>.json`、`work/bfe_png/`（その機体の画像）、`work/bfe_waz/<MECH>_named.json` | 入力。BFE の pac から取り出す（§3.1 の 1・2。ゲーム由来なので git に入れない） | `tooru.json`、`TOORU_named.json` |
-| 2 | **`mods/<mech>/mech_config.py`** | 機体ごとの値の全部（ID・スロット・名前・入出力パス・`TEMPLATE`・`SKILLS`・`HIDDEN`・`RENAME`・`equip_index()`・初期装備・`MEK_BASIC`・`LABEL`・`HITLOCK_KEEP`・G1 の技名・`SINK_SKILLS`・`COMBO_V3_MODULE`・表の見出し） | `mods/phase3b_tooru/mech_config.py` |
-| 3 | `mods/<mech>/build_<mech>.py` | `build_phase3b.py` の複製。同じフォルダの `mech_config` を読むので、中身はほぼそのまま。G0（`TOORU_DIAG`）は消してよい | `build_phase3b.py` |
+| 2 | **`mods/<mech>/mech_config.py`** | 機体ごとの値の全部（ID・スロット・名前・入出力パス・`TEMPLATE`・`SKILLS`・`HIDDEN`・`RENAME`・`equip_index()`・初期装備・`MEK_BASIC`・`LABEL`・`HITLOCK_KEEP`・G1 の技名・`SINK_SKILLS`・`COMBO_V3_MODULE`・表の見出し） | `mods/mechs/tooru/mech_config.py` |
+| 3 | `mods/<mech>/build_<mech>.py` | `tooru/build.py` の複製。同じフォルダの `mech_config` を読むので、中身はほぼそのまま。G0（`TOORU_DIAG`）は消してよい | `tooru/build.py` |
 | 4 | （任意）COMBOV3 のような技名の表 | 作らないなら `COMBO_V3_MODULE = None`（COMBOCLS だけになる） | `tools/bfe2bsdx_combo_v3.py` |
 | 5 | （任意）改善版の調整 | **今は機体ごとに分かれていない**（§6 案 4 未実施）。`tools/modified_tweaks.py` の表と `bfe2bsdx_modified_behavior`・`bfe2bsdx_balance` は透の技名で assert するので、別機体で build の I2（改善版）を通すと落ちる。改善版を作らないなら I2 を外す、作るなら案 4 を先にやる | `modified_tweaks.py` |
-| 6 | `tools/build_packs.py` の対象 | 今は `mods/phase3b_tooru` 固定（pac の置き場と `SHA256SUMS.txt`）。別機体を回すなら対象のフォルダを引数にする改修が要る | — |
+| 6 | `tools/build_packs.py` の対象 | 11/27 済み: `STACK`（積む順）に機体名を足す。出力は `mech_config.OUT_DIR`、記録は `out/SHA256SUMS.txt` の `<機体>/port`・`<機体>/modified` | 02 §1・§3 |
 | 6b | 武装表 | `python tools/weapon_table.py --mech <MEKA_NAME> [--pac <pac>]`。mech_config の `MEKA_NAME`・`MOD_DIR`・`MEK_BASIC['mekName']` だけを使う。パックが `MOD_DIR/Update3.pac`・`MOD_DIR/modified/Update3.pac` 以外なら `--pac` | — |
 | 7 | ドキュメント | `notes/NN` に移植の記録、制作記録 に 1 行 | — |
 

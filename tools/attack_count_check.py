@@ -10,7 +10,7 @@ the BFE original and of the DiveX output, and list the differences (R 2026-11-03
     * per visited phase: hits = HIT数 (power > 0, 1..253; 255 = unlimited 'U'; mech: only with attack rects),
       shots = fire bursts: anim_type 4 -> all loops; else min(loops, 1 + (phase ticks - 1 - fire tick) // (interval+1))
       (0x44a1c0: timer = interval after a shot, tested before the decrement -> one shot per interval+1 ticks)
-  DiveX side (work/tooru_port/check/waz/*.json, this build): a frame interpreter of slot 71 changes in list order
+  DiveX side (work/tooru/check/waz/*.json, this build): a frame interpreter of slot 71 changes in list order
     (無条件, 汎用カウンタ ≤/超過 with slot 35 set/add, 残りメカＨＩＴ数→0 = all hits of an open window delivered,
     NOT flag; any other condition = false and noted), counting slot 41 hitCount of hit objects whose window opens, and
     fire bursts = distinct start frames of slot 48 spawns into the bullet / laser files (4 / 6).
@@ -23,7 +23,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from bfe2bsdx_waz import TermText, Converter
 
 P = os.path.dirname(os.path.dirname(os.path.abspath(__file__))).replace('\\', '/')
-W = P + '/work/tooru_port'
+W = P + '/work/tooru'
 from bfe2bsdx_common import BULLET_FILE, LASER_FILE
 BULLET_FILES = (BULLET_FILE, LASER_FILE)
 

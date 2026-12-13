@@ -69,6 +69,10 @@ assert all(isinstance(v.get('power'), int) and v['power'] > 0 for v in BOMBBIT.v
 BOMBBIT_LOG = {}             # weapon -> [(turn, 表示 before, after, 最低 before, after)]
 GBMIN = MT.p('GBIT_BULLET_MIN', 'weapons', {})   # 作者 2026-11-22 (GBIT_BULLET_MIN, 調査記録 104): weapon -> dict(file, skill=弾の名前, min=最低値 / 表示威力)
 GBMIN_LOG = {}               # weapon -> [(表示, 最低 before, after)]
+PART = MT.p('PART_TUNE', 'rules', [])   # 作者 2026-11-30 (PART_TUNE, 調査記録 122): [dict(weapon, file=?, skill=?, turns=?, power=?, min=?, start=?, end=?)]
+assert all(set(r) <= {'weapon', 'file', 'skill', 'turns', 'power', 'min', 'start', 'end', 'burn', 'armor'} and 'weapon' in r for r in PART), 'PART_TUNE: rule keys'
+PART_BURN_LOG = {}   # PART_TUNE burn: rule -> 燃焼の時間を変えた当たりの数
+PART_LOG = {}                # rule index -> [(file, skill, turn, 表示 before, after, 最低 before, after)] (filled by apply)
 FC_SHAPE = MT.p('FC_SHAPE', 'weapons', {})   # user 2026-11-16 夜 (FC_SHAPE, 調査記録 67): FC weapon -> dict(disp=表示威力, file=?, min=最低値の比?, ic=技のみ補正?)
 assert all(isinstance(v.get('disp'), int) and int(v['disp'] * 2 // 3 * 1.5) == v['disp'] for v in FC_SHAPE.values()), 'FC_SHAPE: disp は 威力 x1.5 で出せる整数'
 FC_SHAPE_LOG = {}            # weapon -> number of hits rewritten (filled by apply)
@@ -102,9 +106,12 @@ EARLYHEAT_LOG = {}           # weapon -> number of hits given the bit (filled by
 BURN = MT.p('BURN_ADD', 'weapons', {})   # 作者 2026-11-22 (BURN_ADD, 調査記録 90 §1): weapon -> dict(file=?, frames=燃焼の F)。Hit int2 0x04 + int22
 assert all(isinstance(v.get('frames'), int) and v['frames'] > 0 for v in BURN.values()), 'BURN_ADD: frames は正の整数'
 BURN_LOG = {}                # weapon -> number of hits given 燃焼 (filled by apply)
+MIDC = MT.p('EXCAL_MIDCORR', 'weapons', {})   # 作者 2026-11-24 (EXCAL_MIDCORR, 調査記録 109): weapon -> dict(file, mid=ヒット毎補正, hits=当たりの数)
+assert all(isinstance(v.get('mid'), int) for v in MIDC.values()), 'EXCAL_MIDCORR: mid は整数'
+MIDC_LOG = {}                # weapon -> number of hits given the mid correction (filled by apply)
 SELF_WAZ = 'Tooru.waz'
 ARMOR_LOG = []               # (skill index, skill name, before, after) filled by apply(); table_md lists it
-KEYS = ('minDamage', 'endCorrection', 'paramList', 'int11', 'startComboCorrection', 'internalCorrection', 'int2', 'hitCount', 'int22', 'hitInterval')   # hitInterval: SPREAD_EVERYF   # int22: BURN_ADD（燃焼の F）   # hitCount: HITCAP   # int2: EARLYHEAT (Hit フラグ)   # internalCorrection: RAPID_LATE   # paramList: OVERRIDES power (slot 6 威力 of a hit only); int11: ARMOR_ATK_MOD; startComboCorrection: COMBOV3
+KEYS = ('minDamage', 'endCorrection', 'paramList', 'int11', 'startComboCorrection', 'internalCorrection', 'int2', 'hitCount', 'int22', 'hitInterval', 'midComboCorrection')   # midComboCorrection: EXCAL_MIDCORR   # hitInterval: SPREAD_EVERYF   # int22: BURN_ADD（燃焼の F）   # hitCount: HITCAP   # int2: EARLYHEAT (Hit フラグ)   # internalCorrection: RAPID_LATE   # paramList: OVERRIDES power (slot 6 威力 of a hit only); int11: ARMOR_ATK_MOD; startComboCorrection: COMBOV3
 
 
 def pop_bal(objs):
@@ -195,12 +202,19 @@ def apply(objs, recs, cat=None):
     assert not bad_eh, 'EARLYHEAT: unknown weapon name(s) %s' % bad_eh
     EARLYHEAT_LOG.clear()
     BURN_LOG.clear()
+    MIDC_LOG.clear()
+    bad_mc = sorted(set(MIDC) - set(cat)) if cat else []
+    assert not bad_mc, 'EXCAL_MIDCORR: unknown weapon name(s) %s' % bad_mc
     bad_bn = sorted(set(BURN) - set(cat)) if cat else []
     assert not bad_bn, 'BURN_ADD: unknown weapon name(s) %s' % bad_bn
     HITCAP_LOG.clear()
     EVERYF_LOG.clear()
     BOMBBIT_LOG.clear()
     GBMIN_LOG.clear()
+    PART_LOG.clear()
+    PART_BURN_LOG.clear()
+    bad_pt = sorted({r['weapon'] for r in PART} - set(cat)) if cat else []
+    assert not bad_pt, 'PART_TUNE: unknown weapon name(s) %s' % bad_pt
     assert not cat or not set(GBMIN) - set(cat), 'GBIT_BULLET_MIN: unknown weapon name(s) %s' % (set(GBMIN) - set(cat))
     bad_bb = sorted(set(BOMBBIT) - set(cat)) if cat else []
     assert not bad_bb, 'BOMBBIT_BODY: unknown weapon name(s) %s' % bad_bb
@@ -240,7 +254,7 @@ def apply(objs, recs, cat=None):
             p_src, p_tgt = _power(src), fs_['disp'] * 2 // 3
             assert p_src > 0 and mul is None, 'FC_SHAPE: %s 威力 %s / 他の倍率 %s' % (bal.get('tech'), p_src, mul)
             fc_mul = p_tgt / p_src
-            assert fc_mul >= 1, 'FC_SHAPE: 弱体化しない（%s %d -> %d）' % (bal.get('tech'), p_src, p_tgt)
+            assert fc_mul >= 1 or fs_.get('lower'), 'FC_SHAPE: 弱体化しない（%s %d -> %d）' % (bal.get('tech'), p_src, p_tgt)
         if fc_mul != 1:
             mul = (mul or 1) * fc_mul
         if mul:
@@ -324,6 +338,15 @@ def apply(objs, recs, cat=None):
             assert _power(dst) == bb_['power'], (tech_, _power(dst), bb_['power'])
             disp = int(bb_['power'] * 1.5)
             m, why = max(1, round(disp * bb_['min'])), 'BOMBBIT_BODY 表示 %d 最低 %d%%' % (disp, round(bb_['min'] * 100))
+            hn_ = bb_.get('hits')
+            if isinstance(hn_, dict):
+                hn_ = hn_.get(t_)
+            if hn_:
+                # BOMBBIT_BODY hits (作者 12/02, 調査記録 125): 本体の当たりの最大ヒット数（hitCount -1 = 無制限 -> hits。dict ならターンごと）
+                h0 = src.get('hitCount')
+                assert h0 is not None and (h0 < 0 or h0 > hn_), 'BOMBBIT_BODY: %s turn %d hitCount %s' % (tech_, t_, h0)
+                dst['hitCount'] = hn_
+                why += ' ヒット数 %d -> %d' % (h0, hn_)
             if id(src) not in done:
                 BOMBBIT_LOG.setdefault(tech_, []).append((t_, d0, disp, m0, m))
         gm_ = GBMIN.get(tech_)
@@ -334,6 +357,52 @@ def apply(objs, recs, cat=None):
             m, why = max(1, round(disp * gm_['min'])), (why + '+' if why else '') + 'GBIT_BULLET_MIN %d%%' % round(gm_['min'] * 100)
             if id(src) not in done:
                 GBMIN_LOG.setdefault(tech_, []).append((disp, m0, m))
+        pt_armor = None   # PART_TUNE armor (作者 12/11, 調査記録 131): 装甲攻撃力をブロック数で（int11 の打ち消しの後に書く）
+        for ri_, r_pt in enumerate(PART):
+            if r_pt['weapon'] != tech_ or src.get('attackTargetType') != 1 or src.get('slotNum', 41) != 41:
+                continue
+            if r_pt.get('file', n) != n:
+                continue
+            sn_ = objs[n]['skillList'][path[1]].get('skillNameJapanese') if len(path) > 1 and path[0] == 'skillList' else None
+            if r_pt.get('skill', sn_) != sn_:
+                continue
+            t_ = path[list(path).index('phasesInfo') + 1] if 'phasesInfo' in path else None
+            if 'turns' in r_pt and t_ not in r_pt['turns']:
+                continue
+            # PART_TUNE (作者 11/30, 調査記録 122): 武装の一部の当たりだけ 威力・最低値・初段・技終了時。威力は src からの絶対倍率で書く
+            # （二つの経路で届くヒットを二重に掛けない）。装甲攻撃力は下の nonfc の打ち消し（p0 / p1）で維持
+            d0, m0 = disp, m
+            if 'power' in r_pt:
+                assert nonfc and not fs_ and tech_ not in FINISH and tech_ not in DRILL and not bb_, 'PART_TUNE: %s power on top of another rule' % tech_
+                mul = (mul or 1) * r_pt['power']
+                _set_power(src, dst, mul)
+                disp = int(_power(dst) * 1.5)
+                m = max(1, round(m * disp / d0)) if d0 else m
+            pt_why = []
+            if 'power' in r_pt:
+                pt_why.append('威力 x%.3g' % r_pt['power'])
+            if 'min' in r_pt:
+                m = max(1, round(disp * r_pt['min']))
+                pt_why.append('最低 %d%%' % round(r_pt['min'] * 100))
+            if 'start' in r_pt:
+                assert 'startComboCorrection' in dst, 'PART_TUNE: %s has no 初段' % tech_
+                st_new = r_pt['start']
+                pt_why.append('初段 %d' % st_new)
+            if 'end' in r_pt:
+                end_new = r_pt['end']
+                pt_why.append('技終了時 %d' % end_new)
+            if 'armor' in r_pt:
+                pt_armor = r_pt['armor']
+                pt_why.append('装甲攻撃 %g ブロック' % r_pt['armor'])
+            if 'burn' in r_pt and src.get('int2', 0) & 0x04:
+                # PART_TUNE burn (作者 12/11, 調査記録 130): 燃焼の当たり（int2 0x04）だけ 燃焼の時間 int22 を burn F に
+                pt_why.append('燃焼 %s -> %dF' % (src.get('int22'), r_pt['burn']))
+                dst['int22'] = r_pt['burn']
+                if id(src) not in done:
+                    PART_BURN_LOG[ri_] = PART_BURN_LOG.get(ri_, 0) + 1
+            why = (why + '+' if why else '') + 'PART_TUNE ' + ' '.join(pt_why)
+            if id(src) not in done:
+                PART_LOG.setdefault(ri_, []).append((n, sn_, t_, d0, disp, m0, m))
         if mul:
             why = ('power x%g' % mul) + ('+' + why if why else '')
         if tech_ in END_SET and src.get('attackTargetType') == 1:
@@ -354,6 +423,11 @@ def apply(objs, recs, cat=None):
                 # FC_POWER (11/12): undo only the FC_POWER part (GENOCIDE_POWER x1.5 keeps its armor damage as before)
                 r_ = p0 * (mul / fc_mul) / p1
             dst['int11'] = int(src['int11'] * ARMOR_ATK_MOD * r_ + 0.5)
+        if pt_armor is not None:
+            # PART_TUNE armor: 装甲ゲージ減少 = 最終ダメージ x int11 / 100（1 ブロック = 100、exe 0x61f0c8）。表示威力（補正なし）で armor ブロック
+            d_ = int(_power(dst) * 1.5)
+            assert d_ > 0, 'PART_TUNE armor: %s has no power' % tech_
+            dst['int11'] = int(pt_armor * 100 * 100 / d_ + 0.5)
         eh_ = EARLYHEAT.get(bal.get('tech'))
         if eh_ and bal.get('tech') in EARLYHEAT_TURNS:
             assert 'phasesInfo' in path, 'EARLYHEAT turns: %s path %s has no turn' % (bal.get('tech'), path)
@@ -367,6 +441,8 @@ def apply(objs, recs, cat=None):
                 EARLYHEAT_LOG[bal['tech']] = EARLYHEAT_LOG.get(bal['tech'], 0) + 1
             why = (why + '+' if why else '') + 'EARLYHEAT %d' % eh_
         bn_ = BURN.get(bal.get('tech'))
+        if bn_ and 'turns' in bn_ and ('phasesInfo' not in path or path[list(path).index('phasesInfo') + 1] not in bn_['turns']):
+            bn_ = None   # BURN_ADD turns (作者 12/11, 調査記録 131): そのターンの当たりだけ
         if bn_ and bn_.get('file', n) == n and src.get('attackTargetType') == 1:
             # BURN_ADD (作者 11/22, 調査記録 90 §1): 燃焼 (Hit フラグ 0x04、時間 int22 F)。3b に属性 (2 / 4) が無いことを確かめる
             assert not src.get('int2', 0) & 0x06, 'BURN_ADD: 3b already has an element (%s int2 %s)' % (bal.get('tech'), src.get('int2'))
@@ -375,6 +451,14 @@ def apply(objs, recs, cat=None):
             if id(src) not in done:
                 BURN_LOG[bal['tech']] = BURN_LOG.get(bal['tech'], 0) + 1
             why = (why + '+' if why else '') + 'BURN_ADD 燃焼 %dF' % bn_['frames']
+        mc_ = MIDC.get(bal.get('tech'))
+        if mc_ and mc_['file'] == n and src.get('attackTargetType') == 1 and src.get('slotNum', 41) == 41:
+            # EXCAL_MIDCORR (作者 11/24, 調査記録 109): 剣の当たりのヒット毎補正（当たるたびに累積補正へ足す）を mid に
+            assert src.get('midComboCorrection', 0) == 0, 'EXCAL_MIDCORR: 3b already has a mid correction (%s %s)' % (bal.get('tech'), src.get('midComboCorrection'))
+            dst['midComboCorrection'] = mc_['mid']
+            if id(src) not in done:
+                MIDC_LOG[bal['tech']] = MIDC_LOG.get(bal['tech'], 0) + 1
+            why = (why + '+' if why else '') + 'EXCAL_MIDCORR ヒット毎補正 %d' % mc_['mid']
         hc_ = HITCAP.get(bal.get('tech'))
         if hc_ and src.get('attackTargetType') == 1 and src.get('slotNum', 41) == 41:
             # HITCAP (user 11/16, 調査記録 64): 対メカの当たりの最大ヒット数だけ。対弾 (slot 42) は触らない
@@ -420,9 +504,12 @@ def apply(objs, recs, cat=None):
     missing_fs = sorted(set(FC_SHAPE) - set(FC_SHAPE_LOG))
     assert not missing_fs or not cat, 'FC_SHAPE: no hit rewritten for %s' % missing_fs
     assert not cat or set(BURN) == set(BURN_LOG), 'BURN_ADD: no hit for %s' % (set(BURN) - set(BURN_LOG))
+    assert not cat or all(MIDC_LOG.get(k) == v['hits'] for k, v in MIDC.items()), 'EXCAL_MIDCORR: hits %s' % MIDC_LOG
     assert not cat or set(EVERYF) == set(EVERYF_LOG), 'SPREAD_EVERYF: no hit for %s' % (set(EVERYF) - set(EVERYF_LOG))
     assert not cat or all(sorted({t for t, *_ in BOMBBIT_LOG.get(k, ())}) == sorted(v['turns']) for k, v in BOMBBIT.items()), \
         'BOMBBIT_BODY: hits per turn %s' % BOMBBIT_LOG
+    assert not cat or set(PART_BURN_LOG) == {i for i, r in enumerate(PART) if 'burn' in r}, 'PART_TUNE: burn hit no burning hit %s' % PART_BURN_LOG
+    assert not cat or set(PART_LOG) == set(range(len(PART))), 'PART_TUNE: no hit for rule(s) %s' % sorted(set(range(len(PART))) - set(PART_LOG))
     assert not cat or set(GBMIN) == set(GBMIN_LOG), 'GBIT_BULLET_MIN: no hit for %s' % (set(GBMIN) - set(GBMIN_LOG))
     assert not cat or set(END_SET) == set(END_SET_LOG), 'STUNROD_DOT end_corr: no hit for %s' % (set(END_SET) - set(END_SET_LOG))
     if SELF_ARMOR_ON:

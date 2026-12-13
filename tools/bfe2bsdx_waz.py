@@ -3,7 +3,7 @@
 explosions) into BALDR SKY DiveX waz skills (NeXAS_DX JSON). A BSDX "template" skill (the same-named move of 甲/Kou for
 mech moves, a vanilla bullet for Tama) is used only for the parts whose BFE semantics are unknown or have no BFE
 counterpart (AI hints, inertia, slow-motion, screen effects, nokezori details, CPU escape...).
-Library used by mods/phase3b_tooru/build_phase3b.py; rules in 調査記録 09 §3 / §8.
+Library used by mods/mechs/<機体>/build.py; rules in 調査記録 09 §3 / §8.
 
 BFE (tools/bfe_waz.py named JSON, 調査記録 07 §3) -> BSDX (docs/formats/05_waz_field_dictionary.md):
   phase -> turn (1:1 index; an alg_list that repeats a phase gets extra cloned turns appended)
@@ -48,7 +48,7 @@ from bfe2bsdx_common import SKILL_BASE   # mech anim = SKILL_BASE + BFE SPR slot
 # BSDX slot 7 CEventSpriteAttr (int1 type: 7 半透明 / 9 加算描画 / 10 減算描画 ; int3 -> int8 value, 256 = 100 %)
 SPRITE_ATTR = {3: (7, 128), 4: (9, 256), 5: (9, 128), 6: (9, 64), 7: (10, 256), 8: (10, 128), 9: (10, 64)}
 # G 2026-11-11 (SINK): techniques that slide into the enemy in BFE (dash momentum + hit box on the own body, no push-out):
-# names passed by the mech's build as Converter(sink_skills=...) (透: mods/phase3b_tooru/mech_config.SINK_SKILLS).
+# names passed by the mech's build as Converter(sink_skills=...) (透: mods/mechs/tooru/mech_config.SINK_SKILLS).
 FACE_TYPES = (1, 3, 4)  # R 2026-11-18 FACEPHASE: BFE チップ向き 1 ﾛｯｸｵﾝした敵方向 / 3 敵座標（１回） / 4 敵座標（常時）
 FACE_RATE = 300         # FACEPHASE 常に方向ﾁｪｯｸ: slot 10 方向増分 (0.1 deg/F) kept on, 甲 ダブルサブマシンガン T0 / the pre-hit window
 FACE_SNAP = 9999        # FACEPHASE 段の開始時: 1F で向き直る (甲 ASスティンガー T2 F30 9999 -> F31 0, ◆青龍刀 T0 9999)
@@ -241,10 +241,16 @@ AIR_H = 160            # M 2026-10-28: assumed height (px) when a phase is enter
 BFE_LAUNCH_G = 128     # M 2026-10-28: BFE gravity of a launched (吹き飛び) mech, 1/256 px^.5 per tick [推定: 通常武装.mp4 /
                        # ｱｰﾑｱｯﾊﾟｰ→ｴｱ･ﾀｯｸﾙ.mp4: L5 rises ~10 ticks, L7 airborne ~26 ticks; the same value as JK's own jump]
                        # M 2026-10-29: = the base gravity block below (a launched mech has no skill block) [確定: exe]
+# W 2026-12-10 (調査記録 128, 作者: BU 原作と移植版の上昇の比較動画): TOUCHCARRY withdrawn. BFE footage shows Tooru
+# above the launched enemy on a hit (about 1.65 vs 1.45 mech heights; whiff about 1.7-1.9), so the cap "never higher
+# than the victim's apex" (+168 -> +109 px) does not hold; the blocked ticks keep his velocity and he flies on once
+# the contact ends. The 11/03 report it fixed (enemy left low, 1 HIT) was mainly NOKESAME. -> his own BFE curve.
+TOUCHCARRY_ON = False
+
 BFE_BASE_G = -128      # M 2026-10-29: BaldrForce.exe 0x420be0 gives every object (mech 0x41c01a, objects 0x426945 /
                        # 0x44a6f6) a permanent movement block 1 whose only component is vertical -128; 0x448c70 averages
                        # the vertical component of later blocks into it ((L + g) >> 1, 0x448e31) -> skill block 3:
-                       # g_eff = (x増分 - 128) >> 1. work/tooru_port/SIGN_DECISION_20261029.md
+                       # g_eff = (x増分 - 128) >> 1. work/tooru/SIGN_DECISION_20261029.md
 
 
 def bfe_free_fall(h, v, limit=300):
@@ -331,6 +337,18 @@ def bfe_bullet_vert(jp, ticks):
         d = q * q * (1 if v >= 0 else -1)
         out.append(d if f & 0x10 else max(-48, min(48, d)))
     return out
+
+
+def _crawl_phase(ph):
+    """BCRAWL (2026-11-26): a bullet phase that BFE drops to the absolute floor 0 and that has no landing phase:
+    x開始 0, x増分 set with g_eff < 0, flag 2 「最低高さを直値に」 without flag 4, 最低高さ 0, no go_land / landing anim,
+    drawn with a ground shadow (影)"""
+    jp = ph['jump']; dx = jp['dx_init'][0]; x0 = jp['x_start'][0]
+    # 11/26 夜 作者「原作に無い条件は外す」: the shadow (影) and x開始 == 0 conditions are gone; x開始 < 0 (ﾌﾞﾛｯｸﾊﾞﾘｱ,
+    # 棘, 剣 ph1: -99) starts the fall faster, the same BFE tick physics (bfe_bullet_vert)
+    return (x0 != -32768 and x0 <= 0 and dx != -32768 and not jp['flags'] & 4 and jp['flags'] & 2 and
+            jp['min_height'][0] == 0 and ((dx + BFE_BASE_G) >> 1 < 0 or x0 < 0) and ph['go_land'] == -99 and
+            not any(e['anim_type'] == 3 for e in ph['events']))
 
 
 def bfe_bullet_land(jp, limit=3000):
@@ -1145,7 +1163,7 @@ class Converter:
                     st0 = dict(vst)
                     dts = bfe_vert_sim(jp, (L + 1) // 2, vst, trace=vtr); vknown = True
                     nk_ = ph['noke_mech']
-                    if ti_ in hit_entry and ph['touch_mech_enemy'] == 1 and not ph['hit']['flags'] & 1 and \
+                    if TOUCHCARRY_ON and ti_ in hit_entry and ph['touch_mech_enemy'] == 1 and not ph['hit']['flags'] & 1 and \
                             ph['hit']['hits_mech'] not in (0, 254) and sum(dts) > 0 and nk_['launch_accum'] >= 100 and nk_['launch'] > 0:
                         # G 2026-11-04 (TOUCHCARRY, 調査記録 30): BFE 0x444560 - an object whose contact flags (+0x301 & 0xa,
                         # set by 0x4422e0 when it touches an enemy mech with 接触 メカ敵 1 通常) are on does NOT move that
@@ -1233,6 +1251,64 @@ class Converter:
                 rising = False
                 rep.add('BFALL', 'bullet x開始 %s / x増分 %s, 最低高さ 0 (直値), go_land %s (or 着地アニメ) -> BFE g_eff %+d: falls %dpx in %dF -> slot 19 x%d, 重力 0, DiveX 着地 test' % (
                     jp['x_start'][0], jp['dx_init'][0], ph['go_land'], (dx + BFE_BASE_G) >> 1, -sum(dts), L, len(e19)))
+            elif bullet and _crawl_phase(ph):
+                # 11/26 夜 (作者「原作に無い条件は外す」): the scopes tried during the day (影, x開始 0, a moving phase or a
+                # ground runner from ph0) are withdrawn: every such phase falls to the floor, as in BFE - ﾌﾞﾛｯｸﾊﾞﾘｱ Lv3,
+                # 地面から突き出る剣, ゲンハの棘, the mines, 対空ﾊﾞﾙｶﾝﾋﾞｯﾄ, ｺﾞｷﾌﾞﾘ弾. (ﾒｶﾞﾏｲﾝ's blast is held in the modified
+                # build by MEGAMINE_HOLD.)
+                # R 2026-11-26 (BCRAWL, 作者「ゲンハのゴキブリが空中を飛んでる」): the BFALL physics without a landing phase -
+                # BFE drops the bullet to the absolute floor 0 (flag 2 「最低高さを直値に」, 最低高さ 0, 0x4403a1) and it goes on
+                # along the ground (ｺﾞｷﾌﾞﾘ弾 Tama 391 ph0-2: x開始 0 / x増分 0 -> g_eff -64, 影). No go_land, so there is no
+                # DiveX 着地 test to stop the fall: the same slot 19 fall + slot 22 ﾍﾞｸﾄﾙ：最低高度 0 (absolute floor, z clamp
+                # 0x610f6b; vanilla シャンゼミサイル 0). Before: no vertical event -> flew level at the muzzle height.
+                dts = bfe_bullet_vert(jp, (L + 1) // 2)
+                e19, e21 = self._vert_events(dts, L)
+                ev[19] += e19; ev[21] += e21
+                ev[22].append(lib.obj(22, 2, 0, 0, int1=0, int2=0, int4=0, int5=0))
+                rising = False
+                rep.add('BCRAWL', '%s ph%d: bullet x開始 %s / x増分 %s, 最低高さ 0 (直値), no landing phase -> BFE g_eff %+d: falls to the floor and runs on it -> slot 19 x%d, 重力 0, 最低高度 0' % (
+                    name_ja, pi, jp['x_start'][0], jp['dx_init'][0], (dx + BFE_BASE_G) >> 1, len(e19)))
+            elif bullet and x0 != -32768 and x0 <= 0 and dx != -32768 and not jp['flags'] & 12 and jp['flags'] & 2 and \
+                    jp['min_height'][0] > 0 and ((dx + BFE_BASE_G) >> 1 < 0 or x0 < 0) and ph['go_land'] == -99 and \
+                    not any(e['anim_type'] == 3 for e in ph['events']):
+                # R 2026-11-27 (BFLOORH, 作者 11/27「原作では落ちる」が正しかった): BCRAWL with an absolute floor above the ground
+                # (flag 2 「最低高さを直値に」, 最低高さ 16..112 px, 0x4403a1): BFE drops the bullet to that height and it flies
+                # on there (ﾎｰﾐﾝｸﾞﾐｻｲﾙ 64, ﾘｻｰﾁﾐｻｲﾙ 48, ｺﾝﾀｸﾄﾎﾞﾑ 64, ﾌｫﾄﾝﾌﾞﾗｽﾀｰ 64, 透用ﾚｰｻﾞｰﾋﾞｯﾄ 48 ...). Before: BHOLD held the
+                # spawn height. -> the same fall + slot 22 ﾍﾞｸﾄﾙ：最低高度 = 最低高さ (px, as vanilla ﾌﾞﾚｰﾄﾞ投げ 32 / 浮遊 100).
+                # The modified build keeps the spawn height (FLOORH_KEEP, 作者 11/27「BSX では落ちない方が取り回しがいい」): it
+                # finds these turns by the slot 22 floor > 0, which only this rule writes into the bullet waz.
+                # flag 8 (吸着ﾏｲﾝ, ｼｰﾙﾄﾞ, ｸﾞﾗﾋﾞﾃｨﾌｨｰﾙﾄﾞ; meaning not traced) and phases with a landing phase stay out.
+                h_ = jp['min_height'][0]
+                dts = bfe_bullet_vert(jp, (L + 1) // 2)
+                e19, e21 = self._vert_events(dts, L)
+                ev[19] += e19; ev[21] += e21
+                ev[22].append(lib.obj(22, 2, 0, 0, int1=0, int2=0, int4=0, int5=h_))
+                rising = False
+                rep.add('BFLOORH', '%s ph%d: bullet x開始 %s / x増分 %s, 最低高さ %d (直値), no landing phase -> BFE g_eff %+d: falls to %d px and flies there -> slot 19 x%d, 重力 0, 最低高度 %d' % (
+                    name_ja, pi, x0, dx, h_, (dx + BFE_BASE_G) >> 1, h_, len(e19), h_))
+            elif bullet and x0 != -32768 and x0 <= 0 and dx != -32768 and not jp['flags'] & 14 and \
+                    jp['min_height'][0] < 0 and ((dx + BFE_BASE_G) >> 1 < 0 or x0 < 0):
+                # R 2026-11-26 夜 (BDIVE generalised, 作者「原作に無い条件は外す」): was x開始 0 and x増分 <= -200 (a threshold
+                # of ours, picked for ｻﾃﾗｲﾄﾚｰｻﾞｰ). BFE: without flag 2 the floor is the phase start height + 最低高さ
+                # (0x4403a1), so a negative 最低高さ lets the bullet fall that far under the usual tick physics -> any such
+                # phase, the fall capped at |最低高さ| (ｻﾃﾗｲﾄﾚｰｻﾞｰ -9999 = no floor, as before; ﾌﾟﾘｽﾞﾝﾌﾞﾛｯｸ Lv1 ph3 -32 px).
+                # Placed before BHOLD: its x増分 0 "hold" is only right while the floor is the start height.
+                # flag 8 (meaning not traced) stays out, as in the turn-0 BHOLD rule.
+                # R 2026-11-04 (BDIVE): was a flat jump -20 / gravity 0 (Kou ブーストキック idiom). ｻﾃﾗｲﾄﾚｰｻﾞｰ's beam
+                # (x増分 -1024, 最低高さ -9999): BFE falls 1,9,25,48,48.. px per tick (bfe_bullet_vert) -> ~24 px/F; the flat
+                # -20 did not reach the ground within the 178F turn from the spawn height (user: radar shows the hit, no
+                # effect on screen).
+                floor_ = -jp['min_height'][0]; dts = []; h_ = 0
+                for d_ in bfe_bullet_vert(jp, (L + 1) // 2):
+                    d_ = max(d_, -floor_ - h_); dts.append(d_); h_ += d_
+                e19, e21 = self._vert_events(dts, L)
+                ev[19] += e19; ev[21] += e21
+                # BFE never lets a bullet below the ground (height 0, the ground stop of bfe_vert_sim) -> slot 22 最低高度 0
+                # as in BCRAWL (ﾘﾊﾞｰｽﾌｨｰﾙﾄﾞ Lv3 x開始 -128 would otherwise sink through the floor and vanish)
+                ev[22].append(lib.obj(22, 2, 0, 0, int1=0, int2=0, int4=0, int5=0))
+                dive_ = True
+                rep.add('BDIVE', '%s ph%d: bullet x開始 %s / x増分 %d (g_eff %+d), relative floor %d -> BFE fall %dpx in %dF -> slot 19 x%d, 重力 0' % (
+                    name_ja, pi, x0, dx, (dx + BFE_BASE_G) >> 1, jp['min_height'][0], -sum(dts), L, len(e19)))
             elif bullet and x0 == 0 and (dx == 0 or dx == -32768 or (dx + BFE_BASE_G) >> 1 == 0) and                     (rising or (ti_ > 0 and phases[turn_phase[ti_ - 1]]['move_dir']['type'] == 5 and ph['move_dir']['type'] != 5) or
                      (ti_ > 0 and dx != -32768 and any((o_.get('int2') or 0) or (o_.get('int5') or 0) for t_ in turns for o_ in t_[0][19]))):
                 # R 2026-11-15 (BHOLDANY, user DD.mp4 11/15 「爆風が当たっていない」: the hit blast flew up off the screen): BFE
@@ -1269,18 +1345,6 @@ class Converter:
                 ev[19].append(lib.obj(19, 3, 0, 2, int2=4 * x0, int5=max(1, x0 // 2)))
                 g = round(abs(dx) * 50 / 256) if dx < 0 else 50
                 ev[21].append(lib.obj(21, 2, 0, 0, int5=g))
-            elif bullet and x0 == 0 and dx != -32768 and dx <= -200:
-                # R 2026-11-04 (BDIVE): was a flat jump -20 / gravity 0 (Kou ブーストキック idiom). The only user is
-                # ｻﾃﾗｲﾄﾚｰｻﾞｰ's beam (x増分 -1024, 最低高さ -9999 relative = no floor, 0x4403a1): BFE falls 1,9,25,48,48..
-                # px per tick (bfe_bullet_vert) -> ~24 px/F; the flat -20 did not reach the ground within the 178F turn from
-                # the spawn height, so the beam and its ground blast stayed above the screen (user: radar shows the hit,
-                # no effect on screen). Same tick physics as BVERT / BFALL.
-                dts = bfe_bullet_vert(jp, (L + 1) // 2)
-                e19, e21 = self._vert_events(dts, L)
-                ev[19] += e19; ev[21] += e21
-                dive_ = True
-                rep.add('BDIVE', 'bullet x開始 0 / x増分 %d (g_eff %+d), no floor -> BFE fall %dpx in %dF -> slot 19 x%d, 重力 0' % (
-                    dx, (dx + BFE_BASE_G) >> 1, -sum(dts), L, len(e19)))
             # ---- body collision (BFE 接触処理 メカ敵 0 = pass through: ｷｬﾉﾝﾌﾞﾚｲｶｰ ph3, ｷﾞｬﾗｸﾃｨｯｸｽﾄﾗｲｸ ph3 - the same phases
             # where 甲 GS / Ｉ・Ａ・Ｉ switch 接触 水平：メカ(敵) to 0) -> copy 甲 Ｉ・Ａ・Ｉ's slot 51 objects
             # G 2026-11-11 (SINK, user 「原作はインペリアルをダッシュしながら撃つと敵にめり込みつつ攻撃できたが、移植版はめり込めない」):
@@ -1517,7 +1581,13 @@ class Converter:
             if fire['tama'] >= 0 and fire_at is not None:
                 at = fire_at
                 laser = self.fx and (fire['fire_type'] != 0 or self.fx.chain_has_laser(fire['tama']))
-                if laser and bullet and fire['fire_type'] != 0:
+                bullet_root = bool(laser and bullet and fire['fire_type'] != 0 and self.fx.chain_has_laser(fire['tama']))
+                if bullet_root:
+                    # WIREMINE (2026-11-25): a bullet (ゲンハ ﾜｲﾔｰﾏｲﾝ Tama 250) fires a line ROOT (Tama 56) -> the line chain
+                    # from the bullet, like 甲's laser bit (bfe2bsdx_tama.Fx.line_firing_bullet / bullet_line_proj)
+                    rep.add('LINE', '%s ph%d: bullet fires line root Tama %d (fire_type %d) -> line chain from the bullet (WIREMINE)'
+                            % (name_ja, pi, fire['tama'], fire['fire_type']))
+                elif laser and bullet and fire['fire_type'] != 0:
                     rep.add('APPROX', 'laser/wire segment Tama %d (fire_type %d) fired by a bullet without a laser root: plain bullet'
                             % (fire['tama'], fire['fire_type']))
                     laser = False
@@ -1525,9 +1595,14 @@ class Converter:
                     rep.add('LINE', '%s ph%d: wire tip Tama %d is spawned by the line chain (BSDX 先端), not by the mech' % (name_ja, pi, mech_tip))
                 elif laser:
                     if bullet:
-                        proj = self.fx.bullet_laser_proj
+                        proj = self.fx.bullet_line_proj(fire['tama'])
                     else:
                         proj = next((p for p in tpl_proj if effect_target(p)[0] == self.fx.LF), None)
+                        if proj is None and getattr(self.fx, 'mech_laser_proj', None) is not None:
+                            # STDLINE (2026-11-25): the template has no line -> the standard line part (甲 クォウトワイヤー)
+                            proj = self.fx.mech_laser_proj
+                            rep.add('LINE', '%s ph%d: template has no line -> standard line part (甲 クォウトワイヤーLv3) for Tama %d'
+                                    % (name_ja, pi, fire['tama']))
                     life = None
                     if not bullet and fire_ev_end is not None and fire_ev_end < L and \
                             any(p_['go_mech_spr'] != -99 for p_ in self.fx.tama[fire['tama']]['phases']):
